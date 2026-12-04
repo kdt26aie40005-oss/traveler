@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>穴場さんぽ（デモ）</title>
+  <meta name="description" content="混む前に、穴場へ。混雑を避けて穴場を楽しむ旅アプリ（デモ版）">
+  <meta name="theme-color" content="#2f6f4f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>穴場さんぽ</h1>
+    <span class="badge-demo">デモ版</span>
+    <span id="offline" class="offline" hidden>オフライン中</span>
+  </header>
+
+  <main>
+    <section id="tab-home" class="tab active"></section>
+    <section id="tab-map" class="tab">
+      <div id="map"></div>
+      <p id="map-legend" class="legend"></p>
+    </section>
+    <section id="tab-camera" class="tab"></section>
+    <section id="tab-settings" class="tab"></section>
+  </main>
+
+  <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-label="スポットの詳細">
+    <div class="sheet-inner">
+      <button class="sheet-close" aria-label="閉じる">×</button>
+      <div id="sheet-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <nav class="tabbar" aria-label="メニュー">
+    <button data-tab="home"><span aria-hidden="true">🏠</span>ホーム</button>
+    <button data-tab="map"><span aria-hidden="true">🗺️</span>マップ</button>
+    <button data-tab="camera"><span aria-hidden="true">📷</span>カメラ</button>
+    <button data-tab="settings"><span aria-hidden="true">⚙️</span>設定</button>
+  </nav>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="data/kamakura.js"></script>
+  <script src="js/crowd.js"></script>
+  <script src="js/chara.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,405 @@
+// 穴場さんぽ デモ — 画面の動き
+(() => {
+  const R = window.REGION;
+  const state = Store.load();
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // ---------- 共通の計算 ----------
+  function distM(a, b) {
+    const r = 6371000, t = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * t, dLng = (b.lng - a.lng) * t;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * t) * Math.cos(b.lat * t) * Math.sin(dLng / 2) ** 2;
+    return 2 * r * Math.asin(Math.sqrt(x));
+  }
+  // 道のりは直線の約1.3倍、分速80mで計算（目安）
+  const walkMin = (a, b) => Math.max(1, Math.round(distM(a, b) * 1.3 / 80));
+
+  let origin = { name: R.base.name, lat: R.base.lat, lng: R.base.lng, isGps: false };
+  let viewHour = clampHour(new Date().getHours() + new Date().getMinutes() / 60);
+  function clampHour(h) { return Math.min(17, Math.max(8, Math.floor(h))) + 0.5; }
+  const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+
+  function badge(lvl) {
+    return `<span class="lv lv-${lvl.key}"><span class="marks" aria-hidden="true">${lvl.marks}</span>${lvl.label}</span>`;
+  }
+
+  // 有名スポットの代わりになる穴場（徒歩20分以内で、いちばん空いていそうな所）
+  function alternatives(spot, date, hour, n = 2) {
+    return R.spots
+      .filter(s => !s.famous && s.id !== spot.id)
+      .map(s => ({ s, min: walkMin(spot, s), lvl: Crowd.level(s, date, hour) }))
+      .filter(x => x.min <= 20 && x.lvl.key !== "closed")
+      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key]) || a.min - b.min)
+      .slice(0, n);
+  }
+
+  // ---------- タブ ----------
+  let current = "home";
+  function showTab(name) {
+    current = name;
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
+    document.querySelectorAll(".tabbar button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === name ? "page" : "false"));
+    if (name === "home") renderHome();
+    if (name === "map") renderMap();
+    if (name === "camera") renderCamera();
+    if (name === "settings") renderSettings();
+    if (name !== "camera") stopCamera();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll(".tabbar button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+  // ---------- ホーム ----------
+  function renderHome() {
+    const d = today();
+    const famous = R.spots.filter(s => s.famous);
+    const hidden = R.spots.filter(s => !s.famous)
+      .map(s => ({ s, lvl: Crowd.level(s, d, viewHour), min: walkMin(origin, s) }))
+      .filter(x => x.lvl.key !== "closed" && x.min <= 30)
+      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key]) || a.min - b.min)
+      .slice(0, 6);
+    const hours = [];
+    for (let h = 8; h <= 17; h++) hours.push(`<option value="${h + 0.5}" ${Math.floor(viewHour) === h ? "selected" : ""}>${h}時台</option>`);
+
+    $("#tab-home").innerHTML = `
+      <div class="hero">
+        <p class="catch">混む前に、穴場へ。</p>
+        <p class="sub">${R.name}（${esc(R.version)}）・${d.getMonth() + 1}月${d.getDate()}日（${"日月火水木金土"[d.getDay()]}）</p>
+        <label class="hour-pick">見る時間 <select id="hour">${hours.join("")}</select></label>
+      </div>
+      <p class="demo-note" role="note">デモ版：混雑予想は仮のデータで作った見本です。実際の混雑とは関係ありません。</p>
+
+      <h2>有名スポットの混雑予想と、代わりの穴場</h2>
+      <ul class="cards">
+        ${famous.map(s => {
+          const lvl = Crowd.level(s, d, viewHour);
+          const alt = alternatives(s, d, viewHour, 1)[0];
+          return `<li class="card">
+            <button class="card-main" data-spot="${s.id}">
+              <span class="name">${esc(s.name)}</span>${badge(lvl)}
+            </button>
+            ${alt && (lvl.key === "mid" || lvl.key === "high") ? `<button class="alt" data-spot="${alt.s.id}">
+              <span class="arrow" aria-hidden="true">→</span> 代わりに <b>${esc(alt.s.name)}</b>
+              <span class="walk">徒歩${alt.min}分</span>${badge(alt.lvl)}</button>` : ""}
+          </li>`;
+        }).join("")}
+      </ul>
+
+      <h2>いま空いていそうな穴場 <small>（${esc(origin.name)}から）</small></h2>
+      <ul class="cards">
+        ${hidden.map(x => `<li class="card"><button class="card-main" data-spot="${x.s.id}">
+          <span class="name">${esc(x.s.name)}</span><span class="walk">徒歩${x.min}分</span>${badge(x.lvl)}</button></li>`).join("")}
+      </ul>
+      <button class="btn ghost" id="use-gps">現在地からの距離にする</button>
+
+      ${state.settings.chara ? `<h2>旅の相棒</h2>
+      <div class="buddy" role="button" tabindex="0" id="buddy">
+        <div class="buddy-pic">${Chara.svg(state)}</div>
+        <div><b>${Chara.NAME}</b>（仮） Lv.${Chara.lv(state)}<br>
+        <span class="small">穴場や空いている時間に撮ると、よく育ちます。</span>
+        <div class="bar" aria-label="次のレベルまで"><i style="width:${(state.exp % Chara.EXP_PER_LV) / Chara.EXP_PER_LV * 100}%"></i></div></div>
+      </div>` : ""}
+    `;
+    $("#hour").addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
+    $("#use-gps").addEventListener("click", useGps);
+    $("#buddy")?.addEventListener("click", () => showTab("camera"));
+    $("#tab-home").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
+  }
+
+  function useGps() {
+    if (!navigator.geolocation) return toast("この端末では位置情報が使えません");
+    navigator.geolocation.getCurrentPosition(p => {
+      const here = { lat: p.coords.latitude, lng: p.coords.longitude };
+      if (distM(here, R.base) > 15000) {
+        toast(`${R.name}から離れているため、${R.base.name}からの距離で表示します`);
+        return;
+      }
+      origin = { name: "現在地", ...here, isGps: true };
+      renderHome();
+    }, () => toast("位置情報が許可されませんでした。距離は駅からの目安で表示します"), { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+  }
+
+  // ---------- スポットの詳細（2週間カレンダー） ----------
+  function openSpot(id, dateIdx = 0) {
+    const s = R.spots.find(x => x.id === id);
+    const base = today();
+    const days = [];
+    for (let i = 0; i < 14; i++) { const d = new Date(base); d.setDate(d.getDate() + i); days.push(d); }
+    const sel = days[dateIdx];
+    const hrs = Crowd.hourly(s, sel);
+    const alts = alternatives(s, sel, viewHour, 3);
+    const gq = encodeURIComponent(`${s.name} ${R.name}`);
+    $("#sheet-body").innerHTML = `
+      <h2 class="sheet-title">${esc(s.name)} ${s.famous ? '<span class="tag">有名</span>' : '<span class="tag tag-hidden">穴場</span>'}</h2>
+      <p>${esc(s.desc)}</p>
+      <p class="small">営業・参拝の目安：${fmtH(s.open[0])}〜${fmtH(s.open[1])}／${esc(origin.name)}から徒歩${walkMin(origin, s)}分
+      ${s.facilities.length ? `<br>設備：${s.facilities.map(esc).join("・")}` : ""}</p>
+
+      <h3>2週間の混雑予想 <small>日付を押すと時間帯別に表示</small></h3>
+      <div class="cal" role="list">
+        ${days.map((d, i) => {
+          const lv = Crowd.dayLevel(s, d);
+          const hol = d.getDay() === 0 || d.getDay() === 6 || Crowd.isHoliday(d);
+          return `<button role="listitem" class="cal-day lv-${lv.key} ${i === dateIdx ? "sel" : ""} ${hol ? "hol" : ""}" data-i="${i}"
+            aria-label="${d.getMonth() + 1}月${d.getDate()}日 ${lv.label}">
+            <span class="dow">${"日月火水木金土"[d.getDay()]}</span><span class="dd">${d.getDate()}</span>
+            <span class="marks" aria-hidden="true">${lv.marks}</span></button>`;
+        }).join("")}
+      </div>
+
+      <h3>${sel.getMonth() + 1}月${sel.getDate()}日の時間帯別</h3>
+      <ul class="hours">
+        ${hrs.map(h => `<li><span class="h">${h.hour}時</span>
+          <span class="hbar lv-${h.level.key}" style="width:${Math.min(100, 15 + h.score * 70)}%"></span>
+          <span class="hl">${h.level.label}</span></li>`).join("")}
+      </ul>
+
+      <div class="notes" role="note">${Crowd.notes(s, sel).map(n => `<p>⚠ ${esc(n)}</p>`).join("")}
+        <p>⚠ デモ版のため、仮のデータで計算しています。</p></div>
+
+      ${alts.length ? `<h3>歩いて行ける穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
+        <span class="name">${esc(a.s.name)}</span><span class="walk">徒歩${a.min}分</span>${badge(a.lvl)}</button></li>`).join("")}</ul>` : ""}
+
+      <div class="actions">
+        <button class="btn" id="show-on-map">地図で見る</button>
+        <a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${gq}">Googleマップで今の混雑を見る</a>
+        <a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=transit">バスで行く（Googleマップ）</a>
+        <button class="btn ghost small" id="report">情報が違う</button>
+      </div>`;
+    openSheet();
+    $("#sheet-body").querySelectorAll(".cal-day").forEach(b => b.addEventListener("click", () => openSpot(id, +b.dataset.i)));
+    $("#sheet-body").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
+    $("#show-on-map").addEventListener("click", () => { closeSheet(); showTab("map"); focusSpot = s.id; renderMap(); });
+    $("#report").addEventListener("click", () => toast("製品版ではここから報告フォーム（Googleフォーム）が開きます"));
+  }
+  const fmtH = h => h >= 24 ? "終日" : `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+
+  function openSheet() { $("#sheet").hidden = false; $("#sheet .sheet-inner").scrollTop = 0; document.body.classList.add("noscroll"); }
+  function closeSheet() { $("#sheet").hidden = true; document.body.classList.remove("noscroll"); }
+  $("#sheet .sheet-close").addEventListener("click", closeSheet);
+  $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+
+  // ---------- マップ ----------
+  let map = null, markers = {}, focusSpot = null;
+  function renderMap() {
+    if (typeof L === "undefined") {
+      $("#map").innerHTML = `<p class="pad">地図を読み込めませんでした（オフライン中の可能性があります）。スポット一覧はホームから見られます。</p>`;
+      return;
+    }
+    const d = today();
+    if (!map) {
+      map = L.map("map", { zoomControl: true }).setView(R.center, R.zoom);
+      L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", {
+        maxZoom: 18,
+        attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>｜スポット：デモ用データ'
+      }).addTo(map);
+    }
+    Object.values(markers).forEach(m => m.remove());
+    markers = {};
+    R.spots.forEach(s => {
+      const lvl = Crowd.level(s, d, viewHour);
+      const icon = L.divIcon({
+        className: "",
+        html: `<div class="pin lv-${lvl.key} ${s.famous ? "famous" : ""}"><span>${s.famous ? "★" : "穴"}</span></div>`,
+        iconSize: [34, 34], iconAnchor: [17, 17]
+      });
+      const m = L.marker([s.lat, s.lng], { icon, title: s.name }).addTo(map);
+      m.bindPopup(`<b>${esc(s.name)}</b><br>${badge(lvl)}<br><button class="btn small" data-open="${s.id}">くわしく見る</button>`);
+      m.on("popupopen", e => e.popup.getElement().querySelector("[data-open]").addEventListener("click", () => openSpot(s.id)));
+      markers[s.id] = m;
+    });
+    $("#map-legend").innerHTML = `${Math.floor(viewHour)}時台の予想：${badge(Crowd.LEVELS.low)} ${badge(Crowd.LEVELS.mid)} ${badge(Crowd.LEVELS.high)}　★有名　穴＝穴場`;
+    setTimeout(() => {
+      map.invalidateSize();
+      if (focusSpot && markers[focusSpot]) { map.setView(markers[focusSpot].getLatLng(), 16); markers[focusSpot].openPopup(); focusSpot = null; }
+    }, 50);
+  }
+
+  // ---------- カメラ（キャラと一緒に撮る） ----------
+  let stream = null, nearest = null;
+  function renderCamera() {
+    const el = $("#tab-camera");
+    if (!state.settings.chara) {
+      el.innerHTML = `<p class="pad">キャラ機能はOFFになっています。設定からONにできます。</p>`;
+      return;
+    }
+    el.innerHTML = `
+      <div class="cam-wrap">
+        <video id="video" playsinline muted></video>
+        <img id="still" alt="" hidden>
+        <div class="cam-chara" id="cam-chara">${Chara.svg(state)}</div>
+        <div class="cam-empty" id="cam-empty"><p>カメラを起動すると、${Chara.NAME}と一緒に撮影できます。</p></div>
+      </div>
+      <p class="safety">⚠ 撮影は立ち止まって。歩きながらの操作はやめましょう。</p>
+      <div class="actions">
+        <button class="btn" id="cam-start">カメラを起動</button>
+        <button class="btn" id="cam-shot" hidden>撮影する</button>
+        <label class="btn ghost">写真を選ぶ<input type="file" accept="image/*" id="cam-file" hidden></label>
+      </div>
+      <div id="cam-result"></div>
+      <div id="cam-extras"></div>`;
+    $("#cam-start").addEventListener("click", startCamera);
+    $("#cam-shot").addEventListener("click", () => takePhoto($("#video")));
+    $("#cam-file").addEventListener("change", e => {
+      const f = e.target.files[0]; if (!f) return;
+      const img = new Image();
+      img.onload = () => { takePhoto(img); URL.revokeObjectURL(img.src); };
+      img.src = URL.createObjectURL(f);
+    });
+    renderCamExtras();
+  }
+
+  function renderCamExtras() {
+    const box = $("#cam-extras");
+    box.innerHTML = `
+      <h3>衣装</h3>
+      <div class="costumes">
+        <button class="btn ghost small ${!state.wearing ? "on" : ""}" data-wear="">なし</button>
+        ${Object.entries(Chara.COSTUMES).map(([k, c]) => state.costumes.includes(k)
+          ? `<button class="btn ghost small ${state.wearing === k ? "on" : ""}" data-wear="${k}">${esc(c.name)}</button>`
+          : `<span class="locked">🔒 ${esc(c.name)}（${esc(c.note)}）</span>`).join("")}
+      </div>
+      <p class="small">Lv.${Chara.lv(state)}・撮影${state.photos}枚。写真から位置情報は消してから保存・共有します。</p>`;
+    box.querySelectorAll("[data-wear]").forEach(b => b.addEventListener("click", () => {
+      state.wearing = b.dataset.wear || null; Store.save();
+      $("#cam-chara").innerHTML = Chara.svg(state); renderCamExtras();
+    }));
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) return toast("この環境ではカメラが使えません。「写真を選ぶ」をお使いください");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      const v = $("#video"); v.srcObject = stream; await v.play();
+      $("#cam-empty").hidden = true; $("#cam-start").hidden = true; $("#cam-shot").hidden = false;
+    } catch (e) {
+      toast("カメラを使えませんでした。「写真を選ぶ」をお使いください");
+    }
+  }
+  function stopCamera() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
+
+  function charaImage() {
+    return new Promise(res => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(Chara.svg(state));
+    });
+  }
+
+  function findNearest() {
+    return new Promise(res => {
+      if (!navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(p => {
+        const here = { lat: p.coords.latitude, lng: p.coords.longitude };
+        const near = R.spots.map(s => ({ s, d: distM(here, s) })).sort((a, b) => a.d - b.d)[0];
+        res(near && near.d < 200 ? near.s : null);
+      }, () => res(null), { timeout: 8000, maximumAge: 60000 });
+    });
+  }
+
+  async function takePhoto(src) {
+    const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
+    if (!w) return;
+    const scale = Math.min(1, 1600 / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    const ctx = c.getContext("2d");
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    const ch = await charaImage();
+    const cw = c.width * 0.3;
+    ctx.drawImage(ch, c.width - cw - c.width * 0.03, c.height - cw * 1.05 - c.height * 0.02, cw, cw * 1.05);
+    if (state.settings.logo) {
+      const fs = Math.round(c.width * 0.035);
+      ctx.font = `bold ${fs}px sans-serif`;
+      ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillText("穴場さんぽ", fs * 0.65, c.height - fs * 0.65);
+      ctx.fillStyle = "#fff"; ctx.fillText("穴場さんぽ", fs * 0.6, c.height - fs * 0.7);
+    }
+    // canvasで描き直すので、元写真の位置情報（Exif）は残らない
+    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+    const url = URL.createObjectURL(blob);
+
+    nearest = await findNearest();
+    const lvl = nearest ? Crowd.level(nearest, new Date(), new Date().getHours() + 0.5) : null;
+    const r = Chara.addShot(state, nearest, lvl);
+
+    $("#cam-result").innerHTML = `
+      <img class="result-img" src="${url}" alt="撮影した写真">
+      <div class="result-box">
+        <p><b>${r.gained ? `${Chara.NAME}が ${r.gained} 成長しました！` : "撮影しました"}</b>${r.levelUp ? `　🎉 Lv.${Chara.lv(state)}になりました` : ""}</p>
+        <ul class="small">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        ${r.newCostume ? `<p>🎁 衣装「${esc(r.newCostume.name)}」をもらいました！</p>` : ""}
+        <p class="small">ハッシュタグの例：#穴場さんぽ #${esc(R.name)}さんぽ（地名を入れるかはお好みで）</p>
+        <div class="actions"><button class="btn" id="share">共有する</button>
+        <a class="btn ghost" download="anaba-sanpo.jpg" href="${url}">画像を保存</a></div>
+      </div>`;
+    $("#share").addEventListener("click", async () => {
+      const file = new File([blob], "anaba-sanpo.jpg", { type: "image/jpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], text: "#穴場さんぽ" }); } catch (e) { /* キャンセル */ }
+      } else toast("この環境では共有メニューが使えません。「画像を保存」をお使いください");
+    });
+    $("#cam-chara").innerHTML = Chara.svg(state);
+    renderCamExtras();
+    $("#cam-result").scrollIntoView({ behavior: "smooth" });
+  }
+
+  // ---------- 設定 ----------
+  function renderSettings() {
+    const st = state.settings;
+    const sizes = [[0.9, "小"], [1, "標準"], [1.15, "大"], [1.3, "特大"]];
+    $("#tab-settings").innerHTML = `
+      <h2>設定</h2>
+      <fieldset><legend>文字の大きさ</legend>
+        <div class="seg">${sizes.map(([v, l]) => `<button class="btn ghost small ${st.fontScale === v ? "on" : ""}" data-fs="${v}">${l}</button>`).join("")}</div>
+      </fieldset>
+      <label class="switch"><input type="checkbox" id="s-chara" ${st.chara ? "checked" : ""}> キャラ機能を使う</label>
+      <label class="switch"><input type="checkbox" id="s-logo" ${st.logo ? "checked" : ""}> 写真の隅にアプリ名を入れる</label>
+
+      <h3>ホーム画面に追加しましょう</h3>
+      <p class="small">iPhone：Safariの共有ボタン →「ホーム画面に追加」。Android：Chromeのメニュー →「ホーム画面に追加」。<br>
+      追加すると、電波がなくても開けるようになり、保存したデータも消えにくくなります。</p>
+
+      <h3>データ</h3>
+      <p class="small">このデモのデータは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みを除く）。</p>
+      <button class="btn ghost" id="s-reset">保存したデータをすべて消す</button>
+
+      <h3>出典・ライセンス</h3>
+      <ul class="small">
+        <li>地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院 地理院タイル</a></li>
+        <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
+        <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
+      </ul>
+      <p class="small">穴場さんぽ デモ版 0.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+    $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
+      st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
+    }));
+    $("#s-chara").addEventListener("change", e => { st.chara = e.target.checked; Store.save(); applySettings(); });
+    $("#s-logo").addEventListener("change", e => { st.logo = e.target.checked; Store.save(); });
+    $("#s-reset").addEventListener("click", () => {
+      if (confirm("キャラの成長や設定をすべて消します。よろしいですか？")) { Store.reset(); location.reload(); }
+    });
+  }
+
+  function applySettings() {
+    document.documentElement.style.setProperty("--fs", state.settings.fontScale);
+    $('.tabbar [data-tab="camera"]').hidden = !state.settings.chara;
+  }
+
+  // ---------- その他 ----------
+  let toastTimer;
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+  }
+  function updateOnline() { $("#offline").hidden = navigator.onLine; }
+  window.addEventListener("online", updateOnline);
+  window.addEventListener("offline", updateOnline);
+
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  applySettings();
+  updateOnline();
+  showTab("home");
+})();
