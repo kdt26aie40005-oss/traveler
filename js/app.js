@@ -8,7 +8,8 @@
   // ---------- 機能のON/OFF ----------
   // 機能を増やしたら、ここに足す（設定画面に自動で並ぶ）
   const FEATURES = [
-    { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" }
+    { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
+    { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" }
   ];
   const on = key => state.settings.features[key] !== false;
 
@@ -51,6 +52,7 @@
     if (name === "map") renderMap();
     if (name === "camera") renderCamera();
     if (name === "settings") renderSettings();
+    if (name === "trips") renderTrips();
     if (name !== "camera") stopCamera();
     window.scrollTo(0, 0);
   }
@@ -173,6 +175,7 @@
         <span class="name">${esc(a.s.name)}</span><span class="walk">徒歩${a.min}分</span>${badge(a.lvl)}</button></li>`).join("")}</ul>` : ""}
 
       <div class="actions">
+        ${on("walk") ? `<button class="btn" id="checkin">ここに来た（チェックイン）</button>` : ""}
         <button class="btn" id="show-on-map">地図で見る</button>
         <a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${gq}">Googleマップで今の混雑を見る</a>
         <a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=transit">バスで行く（Googleマップ）</a>
@@ -183,6 +186,7 @@
     $("#sheet-body").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
     $("#show-on-map").addEventListener("click", () => { closeSheet(); showTab("map"); focusSpot = s.id; renderMap(); });
     $("#report").addEventListener("click", () => toast("製品版ではここから報告フォーム（Googleフォーム）が開きます"));
+    $("#checkin")?.addEventListener("click", () => checkin(s));
   }
   const fmtH = h => h >= 24 ? "終日" : `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
 
@@ -584,6 +588,13 @@
     const now = shotTime(fix.lat ?? R.base.lat, fix.lng ?? R.base.lng);
     const v = Fair.judge(state, { fix, now, spots: R.spots, hash, crowdLevel: (s, t) => Crowd.level(s, t, t.getHours() + 0.5) });
     const r = Chara.addShot(state, v);
+    // 旅の記録：位置が取れたときだけ地点を足す（写真の枚数は位置がなくても数える）
+    if (on("walk")) {
+      const ok = !fix.error && fix.acc <= 100;
+      const t = ok ? await pointTime(fix) : Date.now();
+      const trip = await Trips.addPoint(R, ok ? { lat: fix.lat, lng: fix.lng, t, kind: "photo", spotId: v.spot?.id } : { t, kind: "photo" });
+      await Trips.addThumb(trip.id, c, t);
+    }
 
     $("#cam-result").innerHTML = `
       <img class="result-img" src="${url}" alt="撮影した写真">
@@ -608,6 +619,117 @@
     $("#cam-chara").innerHTML = Chara.svg(state);
     renderCamExtras();
     $("#cam-result").scrollIntoView({ behavior: "smooth" });
+  }
+
+  // 記録する時刻。デモで撮影場所を選んだときは、前の地点から歩いた時間（分速72m）を足す
+  // （選び直すと一瞬で移動したことになり、乗り物と判定されてしまうため）
+  async function pointTime(fix) {
+    const now = Date.now();
+    if (!demoSpot) return now;
+    const trip = await Store.getTrip(Crowd.ymd(new Date(now)));
+    const last = trip?.points[trip.points.length - 1];
+    return last ? Math.max(now, last.t + Trips.distM(last, fix) / 1.2 * 1000) : now;
+  }
+
+  // ---------- チェックイン（写真を撮らずに「ここに来た」を記録） ----------
+  async function checkin(spot) {
+    const fix = await getFix();
+    if (fix.error === "denied") return toast("チェックインには位置情報が必要です。設定の「撮影するときに位置情報を使う」をONにしてください");
+    if (fix.error) return toast("現在地をうまく取れませんでした。少し待ってから、もう一度お試しください");
+    if (fix.acc > 100) return toast(`現在地の誤差が大きいため（約${Math.round(fix.acc)}m）、チェックインできませんでした。空が見える場所でお試しください`);
+    const d = Trips.distM(fix, spot), r = spot.r || 150;
+    if (d > r) return toast(`「${spot.name}」から約${Math.round(d)}m離れています。近くまで行ってから押してください`);
+    const trip = await Trips.addPoint(R, { lat: fix.lat, lng: fix.lng, t: await pointTime(fix), kind: "checkin", spotId: spot.id });
+    toast(`「${spot.name}」にチェックインしました（今日の歩いた距離：約${Trips.km(trip.dist)}）`);
+  }
+
+  // ---------- きろく（旅の記録） ----------
+  const spotName = id => R.spots.find(s => s.id === id)?.name || "（不明なスポット）";
+  const dateLabel = id => { const [y, m, d] = id.split("-").map(Number); const dt = new Date(y, m - 1, d); return `${m}月${d}日（${"日月火水木金土"[dt.getDay()]}）`; };
+
+  async function renderTrips() {
+    const el = $("#tab-trips");
+    const trips = await Store.listTrips();
+    const total = trips.reduce((a, t) => a + (t.dist || 0), 0);
+    const next = Trips.nextMilestone(total);
+    const todayId = Crowd.ymd(new Date());
+    el.innerHTML = `
+      <h2>きろく</h2>
+      <div class="total">
+        <p class="small">これまでに歩いた距離（目安）</p>
+        <p class="total-km">${Trips.km(total)}</p>
+        ${total > 0 ? `<p class="small">${esc(Trips.compare(total))}</p>` : ""}
+        ${next ? `<div class="bar" aria-label="次の節目まで"><i style="width:${Math.min(100, total / next * 100)}%"></i></div>
+          <p class="small">次の節目：${Trips.km(next)}（あと${Trips.km(next - total)}）</p>` : ""}
+      </div>
+      <p class="small">撮影したり、スポットの詳細で「ここに来た」を押したりした場所の間の距離から計算します。乗り物での移動は数えません。</p>
+      ${trips.length ? `<ul class="cards">${trips.map(t => `<li class="card"><button class="card-main" data-trip="${t.id}">
+          <span class="name">${dateLabel(t.id)}${t.id === todayId ? ' <span class="tag tag-hidden">今日</span>' : ""}<br>
+          <span class="small">${esc(t.regionName)}・スポット${t.spots.length}か所・写真${t.photos}枚</span></span>
+          <span class="trip-km">${Trips.km(t.dist || 0)}</span></button></li>`).join("")}</ul>`
+        : `<p class="empty">まだ記録がありません。<br>カメラで撮るか、スポットの詳細で「ここに来た（チェックイン）」を押すと、その日の旅の記録が始まります。</p>`}`;
+    el.querySelectorAll("[data-trip]").forEach(b => b.addEventListener("click", () => openTrip(b.dataset.trip)));
+  }
+
+  let tripMap = null, tripUrls = [];
+  async function openTrip(id) {
+    const trip = await Store.getTrip(id);
+    if (!trip) return;
+    const photos = await Store.tripPhotos(id);
+    tripUrls.forEach(u => URL.revokeObjectURL(u));
+    tripUrls = photos.map(p => URL.createObjectURL(p.blob));
+    const m = Trips.measure(trip.points);
+    $("#sheet-body").innerHTML = `
+      <h2 class="sheet-title">${dateLabel(id)}の${esc(trip.regionName)}さんぽ</h2>
+      <div class="trip-stats">
+        <div><span class="small">歩いた距離（目安）</span><b>${Trips.km(m.walk)}</b></div>
+        <div><span class="small">スポット</span><b>${trip.spots.length}か所</b></div>
+        <div><span class="small">写真</span><b>${trip.photos}枚</b></div>
+      </div>
+      ${m.rides ? `<p class="small">乗り物とみなした移動が${m.rides}回あり、距離に入れていません。</p>` : ""}
+      ${trip.points.length ? `<h3>足あと</h3><div id="trip-map" class="trip-map"></div>` : ""}
+      ${trip.spots.length ? `<h3>行ったスポット</h3><p>${trip.spots.map(sid => esc(spotName(sid))).join("・")}</p>` : ""}
+      ${tripUrls.length ? `<h3>写真</h3><div class="thumbs">${tripUrls.map(u => `<img src="${u}" alt="旅の写真">`).join("")}</div>` : ""}
+      <div class="actions">
+        <button class="btn" id="trip-card">旅のまとめカードを作る</button>
+      </div>
+      <div id="trip-card-out"></div>
+      <h3>この旅の記録を消す</h3>
+      <button class="btn ghost danger small" id="trip-del">この旅を消す</button>
+      <p class="small" id="trip-del-note" hidden>距離・スポット・写真の記録が消え、元に戻せません。消す場合は、もう一度押してください。</p>`;
+    openSheet();
+
+    if (trip.points.length && typeof L !== "undefined") {
+      if (tripMap) { tripMap.remove(); tripMap = null; }
+      tripMap = L.map("trip-map", { zoomControl: true, attributionControl: true });
+      L.tileLayer(TILE_STYLES.pale.url, { maxZoom: 18, attribution: TILE_ATTR }).addTo(tripMap);
+      const ll = trip.points.map(p => [p.lat, p.lng]);
+      L.polyline(ll, { color: "#2f6f4f", weight: 4, dashArray: "8 8" }).addTo(tripMap);
+      ll.forEach((x, i) => L.circleMarker(x, { radius: 7, color: "#2f6f4f", weight: 3, fillColor: i ? "#2f6f4f" : "#fff", fillOpacity: 1 }).addTo(tripMap));
+      setTimeout(() => { tripMap.invalidateSize(); ll.length > 1 ? tripMap.fitBounds(ll, { padding: [24, 24] }) : tripMap.setView(ll[0], 16); }, 60);
+    }
+
+    $("#trip-card").addEventListener("click", async () => {
+      const blob = await Trips.summaryCard(trip, trip.spots.map(spotName), photos);
+      const url = URL.createObjectURL(blob); tripUrls.push(url);
+      const name = `anaba-sanpo-${id}.jpg`;
+      $("#trip-card-out").innerHTML = `<img class="result-img" src="${url}" alt="旅のまとめカード">
+        <div class="actions"><button class="btn" id="card-share">共有する</button>
+        <a class="btn ghost" download="${name}" href="${url}">画像を保存</a></div>`;
+      $("#card-share").addEventListener("click", async () => {
+        const file = new File([blob], name, { type: "image/jpeg" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try { await navigator.share({ files: [file], text: "#穴場さんぽ" }); } catch (e) { /* キャンセル */ }
+        } else toast("この環境では共有メニューが使えません。「画像を保存」をお使いください");
+      });
+    });
+
+    let armed = false;
+    $("#trip-del").addEventListener("click", async () => {
+      if (!armed) { armed = true; $("#trip-del").textContent = "本当に消す"; $("#trip-del-note").hidden = false; return; }
+      await Store.deleteTrip(id);
+      closeSheet(); renderTrips(); toast("旅の記録を消しました");
+    });
   }
 
   // ---------- 設定 ----------
@@ -657,7 +779,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.5.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.6.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
@@ -789,6 +911,7 @@
   function applySettings() {
     document.documentElement.style.setProperty("--fs", state.settings.fontScale);
     $('.tabbar [data-tab="camera"]').hidden = !on("chara");
+    $('.tabbar [data-tab="trips"]').hidden = !on("walk");
   }
 
   // ---------- その他 ----------

@@ -98,13 +98,20 @@ const Store = (() => {
   const APP_ID = "anaba-sanpo";
   const FORMAT = 1;
 
+  const blobToDataURL = b => new Promise(res => {
+    if (!(b instanceof Blob)) return res(null);
+    const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(b);
+  });
+
   async function exportData() {
     await flush();
     return {
       app: APP_ID, format: FORMAT, exportedAt: new Date().toISOString(),
       state: mem,
-      trips: db ? await getAll("trips") : [],
-      photos: db ? await getAll("photos") : []
+      trips: db ? await getAll("trips") : [...memTrips.values()],
+      // 写真（Blob）はそのままではファイルに書けないので、文字（data URL）に変換する
+      photos: await Promise.all((db ? await getAll("photos") : [...memPhotos.values()])
+        .map(async p => ({ ...p, blob: undefined, data: await blobToDataURL(p.blob) })))
     };
   }
 
@@ -113,13 +120,54 @@ const Store = (() => {
     if (!obj || obj.app !== APP_ID || typeof obj.state !== "object") throw new Error("このアプリのバックアップファイルではありません");
     if (obj.format > FORMAT) throw new Error("新しい版のアプリで作られたファイルです。アプリを最新にしてから読み込んでください");
     mem = fill(obj.state);
+    const photos = await Promise.all((obj.photos || []).map(async x => {
+      const { data, ...rest } = x;
+      return data ? { ...rest, blob: await (await fetch(data)).blob() } : rest;
+    }));
     if (db) await tx(["kv", "trips", "photos"], "readwrite", t => {
       ["kv", "trips", "photos"].forEach(n => t.objectStore(n).clear());
       t.objectStore("kv").put(mem, "state");
       (obj.trips || []).forEach(x => t.objectStore("trips").put(x));
-      (obj.photos || []).forEach(x => t.objectStore("photos").put(x));
+      photos.forEach(x => t.objectStore("photos").put(x));
     });
     return mem;
+  }
+
+  // ---------- 旅の記録（trips）と写真の縮小版（photos） ----------
+  // IndexedDBが使えない環境では、画面を閉じるまでメモリに保持
+  const memTrips = new Map(), memPhotos = new Map();
+  async function getTrip(id) {
+    if (!db) return memTrips.get(id) || null;
+    return (await tx(["trips"], "readonly", t => t.objectStore("trips").get(id))) || null;
+  }
+  async function putTrip(trip) {
+    if (!db) { memTrips.set(trip.id, trip); return; }
+    await tx(["trips"], "readwrite", t => { t.objectStore("trips").put(trip); });
+  }
+  async function listTrips() {
+    const all = db ? await getAll("trips") : [...memTrips.values()];
+    return all.sort((a, b) => b.id.localeCompare(a.id));   // 新しい旅が先
+  }
+  async function putPhoto(photo) {
+    if (!db) { memPhotos.set(photo.id, photo); return; }
+    await tx(["photos"], "readwrite", t => { t.objectStore("photos").put(photo); });
+  }
+  async function tripPhotos(tripId) {
+    const all = db ? await getAll("photos") : [...memPhotos.values()];
+    return all.filter(p => p.tripId === tripId).sort((a, b) => a.t - b.t);
+  }
+  // 旅ごとの削除（その旅の写真も消す）
+  async function deleteTrip(id) {
+    if (!db) {
+      memTrips.delete(id);
+      [...memPhotos.values()].filter(p => p.tripId === id).forEach(p => memPhotos.delete(p.id));
+      return;
+    }
+    const ids = (await tripPhotos(id)).map(p => p.id);
+    await tx(["trips", "photos"], "readwrite", t => {
+      t.objectStore("trips").delete(id);
+      ids.forEach(pid => t.objectStore("photos").delete(pid));
+    });
   }
 
   // ブラウザに「容量が足りなくてもこのデータは消さないで」と頼む（Androidで有効。iPhoneはホーム画面に追加が必要）
@@ -130,5 +178,9 @@ const Store = (() => {
     } catch (e) { return false; }
   }
 
-  return { load, save, flush, reset, exportData, importData, protect, get available() { return !!db; } };
+  return {
+    load, save, flush, reset, exportData, importData, protect,
+    getTrip, putTrip, listTrips, putPhoto, tripPhotos, deleteTrip,
+    get available() { return !!db; }
+  };
 })();
