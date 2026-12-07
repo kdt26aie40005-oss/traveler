@@ -180,7 +180,42 @@
   $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
 
   // ---------- マップ ----------
-  let map = null, markers = {}, focusSpot = null;
+  let map = null, markers = {}, focusSpot = null, spotBounds = null, tileLayer = null;
+  const PIN = 40;              // スポットの印の大きさ（px）
+  const LABEL_ZOOM = 15;       // この拡大率以上でスポット名を表示
+  const TILE_STYLES = {
+    pale: { url: "https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", label: "見やすい地図" },
+    std:  { url: "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",  label: "くわしい地図" }
+  };
+  const TILE_ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>｜スポット：デモ用データ';
+
+  function setTileStyle(key) {
+    if (tileLayer) tileLayer.remove();
+    tileLayer = L.tileLayer(TILE_STYLES[key].url, { maxZoom: 18, attribution: TILE_ATTR }).addTo(map);
+    state.settings.mapStyle = key; Store.save();
+    // ボタンには「切り替え先」の名前を出す
+    const b = $("#map-style");
+    if (b) b.textContent = TILE_STYLES[key === "pale" ? "std" : "pale"].label;
+  }
+
+  function updateLabels() {
+    map.getContainer().classList.toggle("hide-labels", map.getZoom() < LABEL_ZOOM);
+  }
+
+  // 地図の右上に置く、文字のボタン
+  function mapButton(id, text, pos, onClick) {
+    const C = L.Control.extend({
+      onAdd() {
+        const b = L.DomUtil.create("button", "map-btn");
+        b.id = id; b.type = "button"; b.textContent = text;
+        L.DomEvent.disableClickPropagation(b);
+        L.DomEvent.on(b, "click", onClick);
+        return b;
+      }
+    });
+    new C({ position: pos }).addTo(map);
+  }
+
   function renderMap() {
     if (typeof L === "undefined") {
       $("#map").innerHTML = `<p class="pad">地図を読み込めませんでした（オフライン中の可能性があります）。スポット一覧はホームから見られます。</p>`;
@@ -188,11 +223,18 @@
     }
     const d = today();
     if (!map) {
-      map = L.map("map", { zoomControl: true }).setView(R.center, R.zoom);
-      L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", {
-        maxZoom: 18,
-        attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>｜スポット：デモ用データ'
-      }).addTo(map);
+      spotBounds = L.latLngBounds(R.spots.map(s => [s.lat, s.lng]));
+      map = L.map("map", {
+        zoomControl: true,
+        minZoom: R.minZoom ?? 13,                  // 縮小の限界（地域パックで変えられる）
+        maxBounds: spotBounds.pad(0.5),            // スポットのある範囲の外へは動かせない
+        maxBoundsViscosity: 1.0
+      }).setView(R.center, R.zoom);
+      mapButton("map-style", "", "topright", () => setTileStyle(state.settings.mapStyle === "std" ? "pale" : "std"));
+      mapButton("map-all", "全体", "topright", () => map.fitBounds(spotBounds, { padding: [PIN, PIN] }));
+      setTileStyle(state.settings.mapStyle === "std" ? "std" : "pale");
+      map.on("zoomend", updateLabels);
+      updateLabels();
     }
     Object.values(markers).forEach(m => m.remove());
     markers = {};
@@ -201,9 +243,10 @@
       const icon = L.divIcon({
         className: "",
         html: `<div class="pin lv-${lvl.key} ${s.famous ? "famous" : ""}"><span>${s.famous ? "★" : "穴"}</span></div>`,
-        iconSize: [34, 34], iconAnchor: [17, 17]
+        iconSize: [PIN, PIN], iconAnchor: [PIN / 2, PIN / 2], popupAnchor: [0, -PIN / 2]
       });
       const m = L.marker([s.lat, s.lng], { icon, title: s.name }).addTo(map);
+      m.bindTooltip(esc(s.name), { permanent: true, direction: "bottom", offset: [0, PIN / 2], className: "pin-label" });
       m.bindPopup(`<b>${esc(s.name)}</b><br>${badge(lvl)}<br><button class="btn small" data-open="${s.id}">くわしく見る</button>`);
       m.on("popupopen", e => e.popup.getElement().querySelector("[data-open]").addEventListener("click", () => openSpot(s.id)));
       markers[s.id] = m;
@@ -369,7 +412,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.1.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));

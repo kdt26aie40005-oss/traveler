@@ -107,9 +107,16 @@ main { max-width: 640px; margin: 0 auto; }
 .notes p { margin: .2rem 0; }
 
 /* マップ */
-#map { height: calc(100vh - 190px); min-height: 320px; }
+/* 100dvh：スマホのアドレスバーを除いた高さ（使えない古い端末は100vh） */
+#map { height: calc(100vh - 190px); height: calc(100dvh - 190px); min-height: 320px; }
 .legend { font-size: .8rem; padding: .5rem 1rem; margin: 0; line-height: 2; }
-.pin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; font-size: .8rem; font-weight: bold; color: #fff; }
+.pin { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; font-size: .95rem; font-weight: bold; color: #fff; }
+.pin-label { font-size: .75rem; font-weight: bold; padding: 0 .35rem; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.pin-label::before { display: none; }
+.hide-labels .pin-label { display: none; }
+/* 地図のボタンを押しやすい大きさに */
+.leaflet-bar a { width: 44px !important; height: 44px !important; line-height: 44px !important; font-size: 1.3rem !important; }
+.map-btn { display: block; min-width: 44px; min-height: 44px; padding: .3rem .7rem; background: #fff; color: var(--green); border: 2px solid rgba(0,0,0,.2); border-radius: 8px; font: inherit; font-size: .85rem; font-weight: bold; cursor: pointer; background-clip: padding-box; }
 .pin.lv-low { background: var(--low); } .pin.lv-mid { background: #c99a00; } .pin.lv-high { background: var(--high); } .pin.lv-closed { background: var(--closed); }
 .pin.famous { border-radius: 8px; }
 
