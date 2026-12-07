@@ -6,12 +6,15 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ---------- 機能のON/OFF ----------
+  // 公開版にするときは true にする（devOnly の機能＝公開時は隠す機能が、画面から消える）
+  const RELEASE = false;
   // 機能を増やしたら、ここに足す（設定画面に自動で並ぶ）
   const FEATURES = [
     { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
-    { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" }
-  ];
-  const on = key => state.settings.features[key] !== false;
+    { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
+    { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
+  ].filter(f => !(RELEASE && f.devOnly));
+  const on = key => FEATURES.some(f => f.key === key) && state.settings.features[key] !== false;
 
   // ---------- 共通の計算 ----------
   function distM(a, b) {
@@ -53,6 +56,7 @@
     if (name === "camera") renderCamera();
     if (name === "settings") renderSettings();
     if (name === "trips") renderTrips();
+    if (name === "prep") renderPrep();
     if (name !== "camera") stopCamera();
     window.scrollTo(0, 0);
   }
@@ -735,6 +739,109 @@
     });
   }
 
+  // ---------- 旅の準備（持ち物チェックリスト） ----------
+  function prepState() {
+    if (!state.prep) {
+      const d = new Date(); d.setDate(d.getDate() + 7);
+      state.prep = { trip: { start: Crowd.ymd(d), days: 1, abroad: false }, members: [{ id: "m1", name: "あなた", age: "adult" }], checked: {}, wx: null };
+    }
+    return state.prep;
+  }
+  // 天気予報は、出発日・日数が取ったときと同じ場合だけ使う
+  const wxFor = P => P.wx && P.wx.start === P.trip.start && P.wx.days === P.trip.days ? P.wx : null;
+  const DAY_LABELS = ["日帰り", "1泊2日", "2泊3日", "3泊4日", "4泊5日", "5泊6日", "6泊7日"];
+
+  function renderPrep() {
+    const P = prepState(), T = P.trip, wx = wxFor(P);
+    const list = Prep.build(T, P.members, wx);
+    const all = list.flatMap(Prep.keys), done = all.filter(k => P.checked[k]).length;
+    const multi = P.members.length > 1;
+    let cat = "";
+    $("#tab-prep").innerHTML = `
+      <h2>旅の準備 <small>持ち物チェックリスト</small></h2>
+      ${RELEASE ? "" : `<p class="small">※この機能は、公開版では隠す予定です。</p>`}
+      <fieldset class="prep-trip"><legend>旅の情報</legend>
+        <label>出発日 <input type="date" id="p-start" value="${T.start}"></label>
+        <label>日数 <select id="p-days">${DAY_LABELS.map((l, i) => `<option value="${i + 1}" ${T.days === i + 1 ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>行き先 <select id="p-abroad"><option value="0">国内</option><option value="1" ${T.abroad ? "selected" : ""}>海外</option></select></label>
+        <p class="small">季節：${Prep.SEASONS[Prep.season(T.start)]}（出発日から）</p>
+      </fieldset>
+
+      <h3>メンバー <small>家族を登録すると、全員分を1つのリストにまとめます</small></h3>
+      <div class="members">${P.members.map(m => `<button class="chip member" data-m="${m.id}">${esc(m.name)}<span class="small">（${Prep.AGES[m.age].replace(/（.*）/, "")}）</span> ✎</button>`).join("")}
+        <button class="chip add" id="p-add">＋ 追加</button></div>
+
+      <h3>天気予報</h3>
+      ${wx ? `<div class="wx">${wx.daily.map(d => `<div><b>${+d.date.slice(5, 7)}/${+d.date.slice(8)}</b>
+          <span>☂ ${d.rain ?? "-"}%</span><span>${Math.round(d.max)}℃ / ${Math.round(d.min)}℃</span></div>`).join("")}</div>
+          <p class="small">${esc(R.name)}付近の予報（${new Date(wx.fetchedAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}取得）。${esc(wx.credit)}<br>
+          ${[wx.rain && "雨の確率が高いので、傘を足しました", wx.hot && "暑くなりそうなので、暑さ対策を足しました", wx.cold && "冷えそうなので、防寒具を足しました"].filter(Boolean).join("。") || "天気による追加はありません"}。予報は変わるので、前日にもう一度確かめてください。</p>
+          <button class="btn ghost small" id="p-wx">もう一度確かめる</button>`
+        : `<p class="small">押すと、${esc(R.name)}付近のおおよその位置（約10km単位）と日付だけを天気予報のサービス（Open-Meteo）に送り、予報を取得します。現在地は送りません。</p>
+          <button class="btn ghost" id="p-wx">天気予報を確かめる</button>`}
+
+      <h3>持ち物 <small>${done}／${all.length} 準備できました</small></h3>
+      <div class="bar" aria-label="準備の進み具合"><i style="width:${all.length ? done / all.length * 100 : 0}%"></i></div>
+      <ul class="prep-list">${list.map(it => {
+        const head = it.cat !== cat ? `<li class="prep-cat">${esc((cat = it.cat))}</li>` : "";
+        const chips = it.people
+          ? it.people.map(m => { const k = `${it.id}:${m.id}`; return `<button class="chip ${P.checked[k] ? "on" : ""}" data-k="${k}" aria-pressed="${!!P.checked[k]}">${P.checked[k] ? "✓ " : ""}${multi ? esc(m.name) : "詰めた"}</button>`; }).join("")
+          : (k => `<button class="chip ${P.checked[k] ? "on" : ""}" data-k="${k}" aria-pressed="${!!P.checked[k]}">${P.checked[k] ? "✓ " : ""}${multi ? "みんなで1つ" : "詰めた"}</button>`)(`${it.id}:group`);
+        return `${head}<li class="prep-item"><span class="prep-name">${esc(it.name)}${it.noteText ? ` <span class="small">${esc(it.noteText)}</span>` : ""}${it.weather ? ' <span class="tag">天気から</span>' : ""}</span>
+          <span class="chips">${chips}</span></li>`;
+      }).join("")}</ul>
+      <button class="btn ghost small danger" id="p-clear">チェックをすべて外す（次の旅の準備）</button>`;
+
+    const el = $("#tab-prep");
+    const keepScroll = fn => () => { const y = window.scrollY; fn(); Store.save(); renderPrep(); window.scrollTo(0, y); };
+    $("#p-start").addEventListener("change", keepScroll(() => { if ($("#p-start").value) T.start = $("#p-start").value; }));
+    $("#p-days").addEventListener("change", keepScroll(() => { T.days = +$("#p-days").value; }));
+    $("#p-abroad").addEventListener("change", keepScroll(() => { T.abroad = $("#p-abroad").value === "1"; }));
+    el.querySelectorAll("[data-k]").forEach(b => b.addEventListener("click", keepScroll(() => {
+      P.checked[b.dataset.k] ? delete P.checked[b.dataset.k] : (P.checked[b.dataset.k] = true);
+    })));
+    el.querySelectorAll("[data-m]").forEach(b => b.addEventListener("click", () => editMember(P.members.find(m => m.id === b.dataset.m))));
+    $("#p-add").addEventListener("click", () => editMember(null));
+    $("#p-wx").addEventListener("click", async () => {
+      const b = $("#p-wx"); b.disabled = true; b.textContent = "取得中…";
+      try { P.wx = await Prep.weather(R.base.lat, R.base.lng, T.start, T.days); Store.save(); }
+      catch (e) { toast(e.message === "Failed to fetch" ? "天気予報を取得できませんでした。電波のある場所でお試しください" : e.message); }
+      const y = window.scrollY; renderPrep(); window.scrollTo(0, y);
+    });
+    let armed = false;
+    $("#p-clear").addEventListener("click", () => {
+      if (!armed) { armed = true; $("#p-clear").textContent = "もう一度押すと、すべて外します"; return; }
+      P.checked = {}; Store.save(); renderPrep();
+    });
+  }
+
+  // メンバーの追加・変更（呼び名と年代。保存して次の旅でも使える）
+  function editMember(m) {
+    const P = prepState();
+    $("#sheet-body").innerHTML = `
+      <h2 class="sheet-title">${m ? "メンバーを変える" : "メンバーを追加"}</h2>
+      <label class="report-detail">呼び名 <input id="m-name" maxlength="10" value="${m ? esc(m.name) : ""}" placeholder="例：パパ、ゆうと"></label>
+      <fieldset class="report-kinds"><legend>年代</legend>
+        ${Object.entries(Prep.AGES).map(([k, l]) => `<label class="radio"><input type="radio" name="m-age" value="${k}" ${(m ? m.age : "adult") === k ? "checked" : ""}> ${esc(l)}</label>`).join("")}
+      </fieldset>
+      <p class="small">このスマホの中だけに保存します。本名でなくてかまいません。</p>
+      <div class="actions"><button class="btn" id="m-save">保存</button>
+      ${m && P.members.length > 1 ? `<button class="btn ghost danger" id="m-del">このメンバーを外す</button>` : ""}</div>`;
+    openSheet();
+    $("#m-save").addEventListener("click", () => {
+      const name = $("#m-name").value.trim() || `メンバー${P.members.length + (m ? 0 : 1)}`;
+      const age = $("#sheet-body").querySelector("input[name=m-age]:checked").value;
+      if (m) Object.assign(m, { name, age });
+      else P.members.push({ id: "m" + Date.now().toString(36), name, age });
+      Store.save(); closeSheet(); renderPrep();
+    });
+    $("#m-del")?.addEventListener("click", () => {
+      P.members = P.members.filter(x => x !== m);
+      Object.keys(P.checked).forEach(k => { if (k.endsWith(":" + m.id)) delete P.checked[k]; });
+      Store.save(); closeSheet(); renderPrep();
+    });
+  }
+
   // ---------- 設定 ----------
   function renderSettings() {
     const st = state.settings;
@@ -793,6 +900,7 @@
         <li>地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院 地理院タイル</a></li>
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
+        ${on("prep") ? `<li>${esc(Prep.credit)}（持ち物チェックリストで使用）</li>` : ""}
       </ul>
       <p class="small">穴場さんぽ デモ版 ${APP_VERSION} ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
     renderPackSettings();
@@ -1028,7 +1136,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.8.0";
+  const APP_VERSION = "0.9.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -1127,6 +1235,7 @@
     document.documentElement.style.setProperty("--fs", state.settings.fontScale);
     $('.tabbar [data-tab="camera"]').hidden = !on("chara");
     $('.tabbar [data-tab="trips"]').hidden = !on("walk");
+    $('.tabbar [data-tab="prep"]').hidden = !on("prep");
   }
 
   // ---------- その他 ----------

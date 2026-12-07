@@ -243,3 +243,23 @@ ul.guide-list { list-style: none; padding-left: 0; }
 .radio input { width: 20px; height: 20px; }
 .report-detail { display: block; font-weight: bold; font-size: .9rem; }
 .report-detail textarea { display: block; width: 100%; margin-top: .3rem; font: inherit; font-weight: normal; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; }
+
+/* 旅の準備 */
+.tabbar button { font-size: .7rem; }
+.prep-trip { display: grid; gap: .4rem; }
+.prep-trip label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 44px; }
+.prep-trip input, .prep-trip select { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.prep-trip p { margin: 0; }
+.members { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { font: inherit; font-size: .85rem; min-height: 40px; padding: .2rem .7rem; border-radius: 99px; border: 2px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+.chip.on { background: var(--green); border-color: var(--green); color: #fff; font-weight: bold; }
+.chip.add { border-style: dashed; color: var(--green); }
+.chip.member { border-color: var(--green); }
+.wx { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .3rem; }
+.wx div { flex: none; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .4rem .6rem; display: flex; flex-direction: column; font-size: .85rem; min-width: 5.5rem; }
+.prep-list { list-style: none; padding: 0; margin: .6rem 0 1rem; }
+.prep-cat { font-weight: bold; color: var(--green); margin: .9rem 0 .2rem; font-size: .9rem; }
+.prep-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .45rem .7rem; margin: .3rem 0; }
+.prep-name { flex: 1 1 10rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+.report-detail input { display: block; width: 100%; margin-top: .3rem; font: inherit; font-weight: normal; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; }
