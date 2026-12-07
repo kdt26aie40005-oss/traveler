@@ -268,8 +268,9 @@
   // ---------- カメラ（キャラと一緒に撮る） ----------
   // mode：idle（起動前）／live（カメラの映像）／still（選んだ写真）
   let stream = null, nearest = null, mode = "idle", stillImg = null, withChara = true;
-  // キャラの位置と大きさ：撮影枠に対する割合（cx・cy＝キャラの中心、w＝幅）
-  const POS_DEF = { cx: 0.82, cy: 0.86, w: 0.3 };
+  // キャラの位置と大きさ：撮影枠に対する割合（cx・cy＝キャラの中心、w＝幅）、rot＝角度（度、右回りが＋）
+  const POS_DEF = { cx: 0.82, cy: 0.86, w: 0.3, rot: 0 };
+  const ROT_STEP = 15, ROT_SNAP = 4;   // ボタン1回で回す角度／まっすぐに吸い付く範囲
   const W_MIN = 0.12, W_MAX = 0.8;
   const CH_RATIO = 1.05;  // キャラの絵の 高さ÷幅
   const pos = () => state.camChara || (state.camChara = { ...POS_DEF });
@@ -293,10 +294,12 @@
         <span class="cam-size" id="cam-size">
           <button class="btn ghost small" id="cam-smaller" aria-label="キャラを小さく">小さく</button>
           <button class="btn ghost small" id="cam-bigger" aria-label="キャラを大きく">大きく</button>
+          <button class="btn ghost small" id="cam-left" aria-label="キャラを左に回す">↺ 左に回す</button>
+          <button class="btn ghost small" id="cam-right" aria-label="キャラを右に回す">↻ 右に回す</button>
           <button class="btn ghost small" id="cam-reset">元の位置</button>
         </span>
       </div>
-      <p class="small cam-hint" id="cam-hint">${Chara.NAME}は指で動かせます。2本の指で広げる・つまむと大きさが変わります。</p>
+      <p class="small cam-hint" id="cam-hint">${Chara.NAME}は指で動かせます。2本の指で広げる・つまむと大きさが、ひねると角度が変わります。</p>
       <p class="safety">⚠ 撮影は立ち止まって。歩きながらの操作はやめましょう。</p>
       <div class="actions">
         <button class="btn" id="cam-start">カメラを起動</button>
@@ -316,6 +319,8 @@
     $("#cam-toggle").addEventListener("click", () => { withChara = !withChara; applyCharaPos(); });
     $("#cam-smaller").addEventListener("click", () => resizeChara(pos().w / 1.15));
     $("#cam-bigger").addEventListener("click", () => resizeChara(pos().w * 1.15));
+    $("#cam-left").addEventListener("click", () => rotateChara((pos().rot || 0) - ROT_STEP));
+    $("#cam-right").addEventListener("click", () => rotateChara((pos().rot || 0) + ROT_STEP));
     $("#cam-reset").addEventListener("click", () => { state.camChara = { ...POS_DEF }; applyCharaPos(); Store.save(); });
     setupCharaGestures();
     applyCharaPos();
@@ -333,10 +338,17 @@
     el.style.left = p.cx * 100 + "%";
     el.style.top = p.cy * 100 + "%";
     el.style.width = p.w * 100 + "%";
+    el.style.transform = `translate(-50%, -50%) rotate(${p.rot || 0}deg)`;
     el.hidden = !withChara;
     $("#cam-toggle").textContent = withChara ? "キャラなしで撮る" : `${Chara.NAME}と撮る`;
     $("#cam-size").hidden = !withChara;
     $("#cam-hint").hidden = !withChara;
+  }
+  // 角度は -180〜180度にそろえ、まっすぐの近くでは0度に吸い付かせる
+  const normRot = r => { r = ((r + 180) % 360 + 360) % 360 - 180; return Math.abs(r) < ROT_SNAP ? 0 : r; };
+  function rotateChara(r) {
+    pos().rot = normRot(r);
+    applyCharaPos(); Store.save();
   }
   function resizeChara(w) {
     pos().w = Math.min(W_MAX, Math.max(W_MIN, w));
@@ -349,6 +361,7 @@
     const pts = new Map();
     let drag = null, pinch = null;
     const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    const angle = () => { const [a, b] = [...pts.values()]; return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; };
 
     wrap.addEventListener("pointerdown", e => {
       if (!withChara) return;
@@ -359,7 +372,7 @@
         el.classList.add("dragging");
       } else if (pts.size === 2) {
         drag = null; el.classList.remove("dragging");
-        pinch = { d: dist(), w: pos().w };
+        pinch = { d: dist(), w: pos().w, a: angle(), rot: pos().rot || 0 };
       }
     });
     wrap.addEventListener("pointermove", e => {
@@ -367,6 +380,7 @@
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pts.size === 2) {
         pos().w = Math.min(W_MAX, Math.max(W_MIN, pinch.w * dist() / Math.max(1, pinch.d)));
+        pos().rot = normRot(pinch.rot + angle() - pinch.a);
         applyCharaPos();
       } else if (drag) {
         const r = wrap.getBoundingClientRect();
@@ -474,7 +488,11 @@
       // 画面で見えている位置・大きさのまま重ねる
       const p = pos(), ch = await charaImage();
       const cw = c.width * p.w, chh = cw * CH_RATIO;
-      ctx.drawImage(ch, c.width * p.cx - cw / 2, c.height * p.cy - chh / 2, cw, chh);
+      ctx.save();
+      ctx.translate(c.width * p.cx, c.height * p.cy);
+      ctx.rotate((p.rot || 0) * Math.PI / 180);
+      ctx.drawImage(ch, -cw / 2, -chh / 2, cw, chh);
+      ctx.restore();
     }
     if (state.settings.logo) {
       const fs = Math.round(c.width * 0.035);
@@ -553,7 +571,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.3.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.3.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
