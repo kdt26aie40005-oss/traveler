@@ -1,6 +1,6 @@
 // 穴場さんぽ デモ — 画面の動き
 (async () => {
-  const R = window.REGION;
+  let R = null;   // 使っている地域パック（起動時にスマホの中から読み込む）
   let state = await Store.load();
   const $ = (sel, el = document) => el.querySelector(sel);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,7 +23,7 @@
   // 道のりは直線の約1.3倍、分速80mで計算（目安）
   const walkMin = (a, b) => Math.max(1, Math.round(distM(a, b) * 1.3 / 80));
 
-  let origin = { name: R.base.name, lat: R.base.lat, lng: R.base.lng, isGps: false };
+  let origin = null;   // 距離を測る起点（最初は地域パックの基準の駅）
   let viewHour = clampHour(new Date().getHours() + new Date().getMinutes() / 60);
   function clampHour(h) { return Math.min(17, Math.max(8, Math.floor(h))) + 0.5; }
   const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
@@ -74,10 +74,13 @@
     $("#tab-home").innerHTML = `
       <div class="hero">
         <p class="catch">混む前に、穴場へ。</p>
-        <p class="sub">${R.name}（${esc(R.version)}）・${d.getMonth() + 1}月${d.getDate()}日（${"日月火水木金土"[d.getDay()]}）</p>
+        <p class="sub">${esc(R.name)}・${d.getMonth() + 1}月${d.getDate()}日（${"日月火水木金土"[d.getDay()]}）<br>
+          <span class="fresh">地域パックのデータの時点：${Packs.dateJa(R.updated)}</span></p>
         <label class="hour-pick">見る時間 <select id="hour">${hours.join("")}</select></label>
       </div>
       <p class="demo-note" role="note">デモ版：混雑予想は仮のデータで作った見本です。実際の混雑とは関係ありません。</p>
+      ${packUpdate ? `<p class="pack-note" role="note">「${esc(R.name)}」の地域パックに新しい版があります。設定の「地域パック」から更新できます。</p>` : ""}
+      ${Packs.isOld(R) ? `<p class="pack-note" role="note">地域パックのデータが古くなっています（${Packs.dateJa(R.updated)}時点）。営業時間などが変わっている可能性があります。</p>` : ""}
 
       <h2>有名スポットの混雑予想と、代わりの穴場</h2>
       <ul class="cards">
@@ -753,6 +756,10 @@
       <p>${Chara.persona(state) ? `${Chara.persona(state).mark} ${esc(Chara.persona(state).name)}<br><span class="small">${esc(Chara.persona(state).desc)}</span>` : "まだ決めていません"}</p>
       <button class="btn ghost small" id="s-persona">性格を${Chara.persona(state) ? "変える" : "決める"}</button>` : ""}
 
+      <h3>地域パック</h3>
+      <p class="small">行き先のスポットや混雑予想のデータです。スマホの中に保存するので、電波がなくても使えます。消しても、もう一度ダウンロードすれば元に戻ります。</p>
+      <div id="s-packs"><p class="small">読み込み中…</p></div>
+
       <h3>ホーム画面に追加しましょう</h3>
       <p class="small">iPhone：Safariの共有ボタン →「ホーム画面に追加」。Android：Chromeのメニュー →「ホーム画面に追加」。<br>
       追加すると、電波がなくても開けるようになり、保存したデータも消えにくくなります。</p>
@@ -779,7 +786,8 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.6.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.7.0 ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
+    renderPackSettings();
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
@@ -877,6 +885,97 @@
     if (current === "camera") renderCamExtras();
   }
 
+  // ---------- 地域パック ----------
+  let packUpdate = false;   // 使っている地域パックに新しい版があるか
+
+  // 1つも保存していないとき：行き先を選んでダウンロードする画面（ほかの画面は出さない）
+  async function showPackPicker() {
+    document.body.classList.add("no-pack");
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-home"));
+    const el = $("#tab-home");
+    el.innerHTML = `<div class="hero"><p class="catch">混む前に、穴場へ。</p><p class="sub">まず、行き先の地域パックをダウンロードしてください。</p></div>
+      <p class="small">地域パックには、スポットや混雑予想のデータが入っています。一度ダウンロードすれば、電波がなくても使えます。</p>
+      <div id="pick-list"><p class="small">一覧を読み込み中…</p></div>`;
+    const cat = await Packs.catalog();
+    if (!cat) {
+      $("#pick-list").innerHTML = `<p class="empty">一覧を読み込めませんでした。電波のある場所で、もう一度開いてください。</p>
+        <button class="btn" id="pick-retry">もう一度読み込む</button>`;
+      $("#pick-retry").addEventListener("click", showPackPicker);
+      return;
+    }
+    $("#pick-list").innerHTML = `<ul class="cards">${cat.map(e => `<li class="card pack-card">
+        <div><b>${esc(e.name)}</b> <span class="small">${esc(e.area || "")}</span><br>
+        <span class="small">${esc(e.desc || "")}<br>スポット${e.spots}か所・約${e.sizeKB}KB・${Packs.dateJa(e.updated)}時点</span></div>
+        <button class="btn" data-dl="${e.id}">ダウンロード</button></li>`).join("")}</ul>`;
+    $("#pick-list").querySelectorAll("[data-dl]").forEach(b => b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "ダウンロード中…";
+      try {
+        const pack = await Packs.download(cat.find(e => e.id === b.dataset.dl));
+        state.settings.region = pack.id; await Store.flush();
+        location.reload();
+      } catch (e) { toast(e.message); b.disabled = false; b.textContent = "ダウンロード"; }
+    }));
+  }
+
+  // 設定の「地域パック」：保存した地域（使う・更新・削除）と、まだ保存していない地域
+  async function renderPackSettings() {
+    const box = $("#s-packs");
+    if (!box) return;
+    const [installed, cat] = [await Packs.list(), await Packs.catalog()];
+    const others = (cat || []).filter(e => !installed.some(p => p.id === e.id));
+    box.innerHTML = `<ul class="cards">${installed.map(p => {
+        const entry = cat?.find(e => e.id === p.id);
+        return `<li class="card pack-card"><div>
+          <b>${esc(p.name)}</b>${p.id === R.id ? ' <span class="tag tag-hidden">使用中</span>' : ""}<br>
+          <span class="small">データの時点：${Packs.dateJa(p.updated)}・約${p.sizeKB ?? "?"}KB<br>
+          ダウンロード：${p.downloadedAt ? new Date(p.downloadedAt).toLocaleDateString("ja-JP") : "不明"}</span>
+          ${Packs.newer(entry, p) ? `<br><span class="small new">新しい版があります（${Packs.dateJa(entry.updated)}時点）</span>` : ""}</div>
+          <div class="pack-btns">
+            ${p.id !== R.id ? `<button class="btn small" data-use="${p.id}">この地域を使う</button>` : ""}
+            ${Packs.newer(entry, p) ? `<button class="btn small" data-up="${p.id}">更新する</button>` : ""}
+            <button class="btn ghost small danger" data-del="${p.id}">削除</button>
+          </div></li>`;
+      }).join("")}</ul>
+      ${cat ? (others.length ? `<h4>ほかの地域</h4><ul class="cards">${others.map(e => `<li class="card pack-card"><div>
+          <b>${esc(e.name)}</b> <span class="small">${esc(e.area || "")}</span><br>
+          <span class="small">スポット${e.spots}か所・約${e.sizeKB}KB・${Packs.dateJa(e.updated)}時点</span></div>
+          <div class="pack-btns"><button class="btn small" data-dl="${e.id}">ダウンロード</button></div></li>`).join("")}</ul>`
+          : `<p class="small">配信中の地域は、すべてダウンロード済みです（デモ版は鎌倉のみ）。</p>`)
+        : `<p class="small">電波がないため、更新やほかの地域の確認はできません。</p>`}`;
+
+    box.querySelectorAll("[data-use]").forEach(b => b.addEventListener("click", async () => {
+      state.settings.region = b.dataset.use; await Store.flush(); location.reload();
+    }));
+    const busy = (b, text) => { b.disabled = true; b.textContent = text; };
+    box.querySelectorAll("[data-up], [data-dl]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.dataset.up || b.dataset.dl;
+      busy(b, "ダウンロード中…");
+      try {
+        await Packs.download(cat.find(e => e.id === id));
+        if (id === R.id) location.reload();   // 使っている地域を更新したら、読み込み直す
+        else { toast("ダウンロードしました"); renderPackSettings(); }
+      } catch (e) { toast(e.message); renderPackSettings(); }
+    }));
+    // 削除は2回押して確定
+    box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+      if (b.dataset.armed !== "1") {
+        b.dataset.armed = "1"; b.textContent = "本当に削除";
+        toast(b.dataset.del === R.id ? "使用中の地域です。削除すると、地域の選び直しになります（旅の記録は消えません）" : "もう一度押すと削除します");
+        return;
+      }
+      await Packs.remove(b.dataset.del);
+      if (b.dataset.del === R.id) { state.settings.region = null; await Store.flush(); location.reload(); }
+      else renderPackSettings();
+    }));
+  }
+
+  // 電波があるときだけ、使っている地域パックの新しい版を確かめる（待たずに裏で）
+  async function checkPackUpdate() {
+    const cat = await Packs.catalog();
+    const entry = cat?.find(e => e.id === R.id);
+    if (Packs.newer(entry, R)) { packUpdate = true; if (current === "home") renderHome(); }
+  }
+
   // ---------- バックアップ ----------
   async function exportBackup() {
     const data = await Store.exportData();
@@ -936,5 +1035,9 @@
 
   applySettings();
   updateOnline();
+  R = await Packs.current(state);
+  if (!R) return showPackPicker();
+  origin = { name: R.base.name, lat: R.base.lat, lng: R.base.lng, isGps: false };
   showTab("home");
+  checkPackUpdate();
 })();

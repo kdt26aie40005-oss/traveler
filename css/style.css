@@ -213,3 +213,12 @@ h4 { font-size: .95rem; margin: 1rem 0 .3rem; }
 .trip-map { height: 240px; border-radius: 12px; overflow: hidden; }
 .thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem; }
 .thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
+
+/* 地域パック */
+body.no-pack .tabbar { display: none; }
+.fresh { font-size: .8rem; opacity: .9; }
+.pack-note { background: #eef5ff; border: 1px solid #b9d3f2; border-radius: 8px; padding: .5rem .75rem; font-size: .85rem; margin: .6rem 0 0; }
+.pack-card { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; padding: .75rem .9rem; }
+.pack-card > div:first-child { flex: 1 1 12rem; }
+.pack-btns { display: flex; flex-wrap: wrap; gap: .4rem; }
+.new { color: var(--green); font-weight: bold; }

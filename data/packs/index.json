@@ -1,0 +1,15 @@
+{
+ "packs": [
+  {
+   "id": "kamakura-demo",
+   "file": "kamakura.json",
+   "name": "鎌倉",
+   "area": "神奈川県",
+   "version": "2026-12",
+   "updated": "2026-12-04",
+   "spots": 17,
+   "sizeKB": 4.2,
+   "desc": "有名な寺社と、近くの静かな穴場（デモ用・17か所）"
+  }
+ ]
+}

@@ -1,9 +1,10 @@
 // データの保存（スマホの中のIndexedDBに保存。外部には送らない）
 // - state：キャラの成長・設定など（1件）
-// - trips / photos：旅の記録・写真（機能4で使う。入れ物だけ先に用意）
+// - trips / photos：旅の記録・写真の縮小版（機能4）
+// - packs：地域パック（機能5。バックアップの対象外。消えても再ダウンロードで戻せる）
 const Store = (() => {
   const DB_NAME = "anaba-sanpo";
-  const DB_VER = 1;
+  const DB_VER = 2;   // 2：地域パック（packs）を追加
   const OLD_KEY = "anaba-sanpo-demo";   // 0.1までのlocalStorageの保存先（引っ越し用）
   const DEF = {
     exp: 0, photos: 0, costumes: [], wearing: null, lastShot: {}, camChara: null, lastFix: null, hashes: [], flags: {}, nightIdx: 0, persona: null,
@@ -32,6 +33,7 @@ const Store = (() => {
         if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
         if (!d.objectStoreNames.contains("trips")) d.createObjectStore("trips", { keyPath: "id" });
         if (!d.objectStoreNames.contains("photos")) d.createObjectStore("photos", { keyPath: "id" });
+        if (!d.objectStoreNames.contains("packs")) d.createObjectStore("packs", { keyPath: "id" });
       };
       req.onsuccess = () => res(req.result);
       req.onerror = () => rej(req.error);
@@ -170,6 +172,18 @@ const Store = (() => {
     });
   }
 
+  // ---------- 地域パック ----------
+  const memPacks = new Map();
+  async function listPacks() { return db ? getAll("packs") : [...memPacks.values()]; }
+  async function putPack(pack) {
+    if (!db) { memPacks.set(pack.id, pack); return; }
+    await tx(["packs"], "readwrite", t => { t.objectStore("packs").put(pack); });
+  }
+  async function deletePack(id) {
+    if (!db) { memPacks.delete(id); return; }
+    await tx(["packs"], "readwrite", t => { t.objectStore("packs").delete(id); });
+  }
+
   // ブラウザに「容量が足りなくてもこのデータは消さないで」と頼む（Androidで有効。iPhoneはホーム画面に追加が必要）
   async function protect() {
     try {
@@ -181,6 +195,7 @@ const Store = (() => {
   return {
     load, save, flush, reset, exportData, importData, protect,
     getTrip, putTrip, listTrips, putPhoto, tripPhotos, deleteTrip,
+    listPacks, putPack, deletePack,
     get available() { return !!db; }
   };
 })();
