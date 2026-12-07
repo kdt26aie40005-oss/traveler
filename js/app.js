@@ -188,7 +188,7 @@
     $("#sheet-body").querySelectorAll(".cal-day").forEach(b => b.addEventListener("click", () => openSpot(id, +b.dataset.i)));
     $("#sheet-body").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
     $("#show-on-map").addEventListener("click", () => { closeSheet(); showTab("map"); focusSpot = s.id; renderMap(); });
-    $("#report").addEventListener("click", () => toast("製品版ではここから報告フォーム（Googleフォーム）が開きます"));
+    $("#report").addEventListener("click", () => openReport(s));
     $("#checkin")?.addEventListener("click", () => checkin(s));
   }
   const fmtH = h => h >= 24 ? "終日" : `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
@@ -780,13 +780,21 @@
       <button class="btn ghost danger" id="s-reset">保存したデータをすべて消す</button>
       <p class="small" id="s-reset-note" hidden>キャラの成長・設定・旅の記録がすべて消え、元に戻せません。消す場合は、もう一度押してください。</p>
 
+      <h3>このアプリについて</h3>
+      <div class="actions">
+        <a class="btn ghost small" href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>
+        <a class="btn ghost small" href="terms.html" target="_blank" rel="noopener">利用規約</a>
+        <button class="btn ghost small" id="s-report">不具合・ご意見を送る</button>
+        <button class="btn ghost small" id="s-guide">はじめの案内をもう一度見る</button>
+      </div>
+
       <h3>出典・ライセンス</h3>
       <ul class="small">
         <li>地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院 地理院タイル</a></li>
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.7.0 ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
+      <p class="small">穴場さんぽ デモ版 ${APP_VERSION} ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
     renderPackSettings();
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
@@ -796,6 +804,8 @@
     }));
     $("#s-geo").addEventListener("change", e => { st.useGeo = e.target.checked; Store.save(); });
     $("#s-persona")?.addEventListener("click", openPersona);
+    $("#s-report").addEventListener("click", () => openReport(null));
+    $("#s-guide").addEventListener("click", async () => { await runGuide(); location.reload(); });
     $("#s-logo").addEventListener("change", e => { st.logo = e.target.checked; Store.save(); });
     $("#s-export").addEventListener("click", exportBackup);
     $("#s-import").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) importBackup(f); });
@@ -976,6 +986,112 @@
     if (Packs.newer(entry, R)) { packUpdate = true; if (current === "home") renderHome(); }
   }
 
+  // ---------- 「情報が違う」の報告（Googleフォームに送る） ----------
+  // フォームを作ったら、url と各項目の entry 番号を書き込む（Googleフォームの「事前入力したURLを取得」で分かる）
+  const REPORT_FORM = {
+    url: "",   // 例："https://docs.google.com/forms/d/e/xxxxxxxx/viewform"
+    entry: { kind: "", spot: "", detail: "", info: "" }   // 例：{ kind: "entry.123456", ... }
+  };
+  const REPORT_KINDS = ["営業時間・定休日", "場所（地図の位置）", "混雑予想", "設備（トイレ・車いすなど）", "スポットがなくなった", "その他"];
+  const APP_KINDS = ["動きがおかしい（不具合）", "使い方が分かりにくい", "ほしい機能がある", "その他"];
+
+  function openReport(spot) {
+    const kinds = spot ? REPORT_KINDS : APP_KINDS;
+    $("#sheet-body").innerHTML = `
+      <h2 class="sheet-title">${spot ? `「${esc(spot.name)}」の情報が違う` : "不具合・ご意見を送る"}</h2>
+      <fieldset class="report-kinds"><legend>${spot ? "どこが違いましたか？" : "どんな内容ですか？"}</legend>
+        ${kinds.map((k, i) => `<label class="radio"><input type="radio" name="rk" value="${esc(k)}" ${i === 0 ? "checked" : ""}> ${esc(k)}</label>`).join("")}
+      </fieldset>
+      <label class="report-detail">くわしく（なくてもかまいません）
+        <textarea id="r-detail" rows="4" maxlength="500" placeholder="${spot ? "例：月曜日は休みでした" : "例：カメラの画面でキャラが動かない"}"></textarea></label>
+      <p class="small">お名前・電話番号などの個人情報は書かないでください。次の画面（Googleフォーム）で送信します。現在地は送りません。</p>
+      <div class="actions"><button class="btn" id="r-send">報告フォームを開く</button></div>`;
+    openSheet();
+    $("#r-send").addEventListener("click", () => {
+      const kind = $("#sheet-body").querySelector("input[name=rk]:checked").value;
+      const detail = $("#r-detail").value.trim();
+      // どの版・どのデータの報告かが分かるように、アプリの情報を添える（個人を特定する情報は入れない）
+      const info = `アプリ${APP_VERSION}／${R.name} ${R.updated}時点`;
+      if (!REPORT_FORM.url) {
+        closeSheet();
+        return toast("デモ版のため、まだ送信できません（製品版ではGoogleフォームが開きます）");
+      }
+      const q = new URLSearchParams({ usp: "pp_url" });
+      const e = REPORT_FORM.entry;
+      if (e.kind) q.set(e.kind, kind);
+      if (e.spot) q.set(e.spot, spot ? spot.name : "（アプリ全体）");
+      if (e.detail) q.set(e.detail, detail);
+      if (e.info) q.set(e.info, info);
+      window.open(`${REPORT_FORM.url}?${q}`, "_blank", "noopener");
+      closeSheet();
+    });
+  }
+
+  // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
+  const APP_VERSION = "0.8.0";
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  function runGuide() {
+    return new Promise(resolve => {
+      document.body.classList.add("no-pack");   // 案内のあいだは下のメニューを隠す
+      document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-home"));
+      const steps = [
+        () => `<div class="guide-hero"><div class="guide-pic">${Chara.svg(state)}</div>
+            <p class="catch">混む前に、穴場へ。</p></div>
+          <p>穴場さんぽは、混雑をさけて、静かな穴場を楽しむための旅アプリです。</p>
+          <ul class="guide-list">
+            <li>📅 有名スポットの<b>混雑予想</b>と、歩いて行ける<b>代わりの穴場</b></li>
+            <li>📶 地域パックを入れておけば、<b>電波がなくても</b>使える</li>
+            <li>🌱 旅の相棒「${Chara.NAME}」と写真を撮って、いっしょに成長</li>
+          </ul>`,
+        () => `<h2>はじめる前に、大切なお約束</h2>
+          <ul class="guide-list">
+            <li>⚠ 混雑予想は<b>目安</b>です。確実ではありません。イベントの日は外れます。</li>
+            <li>🚶 <b>歩きながら操作しないでください。</b>撮影や地図を見るときは、立ち止まって。</li>
+            <li>🚧 立入禁止の場所や私有地には入らないでください。</li>
+            <li>📱 データはすべて<b>このスマホの中だけ</b>に保存し、外には送りません。</li>
+          </ul>
+          <p class="small">くわしくは <a href="terms.html" target="_blank" rel="noopener">利用規約</a> と <a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a> をご覧ください。「次へ」を押すと、同意したものとします。</p>`,
+        () => `<h2>使う機能を選んでください</h2>
+          <p class="small">あとから設定でいつでも変えられます。</p>
+          ${FEATURES.map(f => `<label class="switch feature"><input type="checkbox" data-gf="${f.key}" ${on(f.key) ? "checked" : ""}>
+            <span><b>${esc(f.name)}</b><br><span class="small">${esc(f.note)}</span></span></label>`).join("")}`,
+        () => `<h2>ホーム画面に追加しましょう</h2>
+          <p>アプリのように開けて、<b>保存したデータも消えにくく</b>なります。</p>
+          ${isIOS()
+            ? `<ol class="guide-list"><li>Safariの下（または上）の <b>共有ボタン</b>（□に↑）を押す</li><li>「<b>ホーム画面に追加</b>」を選ぶ</li><li>右上の「追加」を押す</li></ol>
+               <p class="small">iPhoneでは、ホーム画面に追加しないまま7日間ほど開かないと、保存したデータが消えることがあります。</p>`
+            : `<ol class="guide-list"><li>Chromeの右上の <b>︙（メニュー）</b>を押す</li><li>「<b>ホーム画面に追加</b>」または「<b>アプリをインストール</b>」を選ぶ</li></ol>`}
+          <p class="small">あとで追加する場合は、設定に方法がのっています。</p>`
+      ].filter((_, i) => !(i === 3 && standalone()));   // すでにホーム画面から開いているときは、追加の案内を出さない
+
+      let i = 0;
+      const el = $("#tab-home");
+      function show() {
+        const last = i === steps.length - 1;
+        el.innerHTML = `<div class="guide">
+          <p class="guide-step" aria-label="${i + 1}／${steps.length}">${steps.map((_, n) => `<span class="dot ${n === i ? "on" : ""}"></span>`).join("")}</p>
+          ${steps[i]()}
+          <div class="actions guide-nav">
+            ${i ? `<button class="btn ghost" id="g-back">戻る</button>` : ""}
+            <button class="btn" id="g-next">${last ? "はじめる" : "次へ"}</button>
+          </div></div>`;
+        el.querySelectorAll("[data-gf]").forEach(c => c.addEventListener("change", () => {
+          state.settings.features[c.dataset.gf] = c.checked; Store.save(); applySettings();
+        }));
+        $("#g-back")?.addEventListener("click", () => { i--; show(); });
+        $("#g-next").addEventListener("click", async () => {
+          if (!last) { i++; show(); window.scrollTo(0, 0); return; }
+          state.flags.guided = true; await Store.flush();
+          document.body.classList.remove("no-pack");
+          resolve();
+        });
+      }
+      show();
+    });
+  }
+
   // ---------- バックアップ ----------
   async function exportBackup() {
     const data = await Store.exportData();
@@ -1035,6 +1151,7 @@
 
   applySettings();
   updateOnline();
+  if (!state.flags.guided) await runGuide();
   R = await Packs.current(state);
   if (!R) return showPackPicker();
   origin = { name: R.base.name, lat: R.base.lat, lng: R.base.lng, isGps: false };

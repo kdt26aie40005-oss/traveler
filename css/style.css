@@ -222,3 +222,24 @@ body.no-pack .tabbar { display: none; }
 .pack-card > div:first-child { flex: 1 1 12rem; }
 .pack-btns { display: flex; flex-wrap: wrap; gap: .4rem; }
 .new { color: var(--green); font-weight: bold; }
+
+/* はじめの案内 */
+.guide { padding-top: 1rem; }
+.guide h2 { font-size: 1.25rem; }
+.guide-step { display: flex; gap: .4rem; justify-content: center; margin: 0 0 .8rem; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.dot.on { background: var(--green); width: 22px; border-radius: 99px; }
+.guide-hero { text-align: center; }
+.guide-pic { width: 140px; margin: 0 auto .4rem; }
+.guide-hero .catch { color: var(--green); }
+.guide-list { padding-left: 1.2rem; }
+.guide-list li { margin: .5rem 0; }
+ul.guide-list { list-style: none; padding-left: 0; }
+.guide-nav .btn { flex: 1 1 40%; }
+
+/* 報告 */
+.report-kinds { margin: .6rem 0; }
+.radio { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+.radio input { width: 20px; height: 20px; }
+.report-detail { display: block; font-weight: bold; font-size: .9rem; }
+.report-detail textarea { display: block; width: 100%; margin-top: .3rem; font: inherit; font-weight: normal; padding: .5rem; border: 1px solid var(--line); border-radius: 8px; }

@@ -1,0 +1,25 @@
+/* プライバシーポリシー・利用規約のページ */
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: #f7f8f5; color: #1f2a24; line-height: 1.75;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+}
+header { background: #2f6f4f; color: #fff; padding: .8rem 1rem; padding-top: calc(.8rem + env(safe-area-inset-top)); }
+header h1 { margin: .2rem 0 0; font-size: 1.3rem; }
+.back { color: #fff; font-size: .9rem; display: inline-block; min-height: 32px; }
+main { max-width: 640px; margin: 0 auto; padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom)); }
+h2 { font-size: 1.05rem; margin: 1.6rem 0 .4rem; border-left: 4px solid #2f6f4f; padding-left: .5rem; }
+ul { padding-left: 1.3rem; }
+li { margin: .2rem 0; }
+.small { font-size: .85rem; color: #5b6b62; }
+.draft { background: #fff8e1; border: 1px solid #f0d98a; border-radius: 8px; padding: .5rem .75rem; font-size: .9rem; }
+.flow { display: grid; gap: .3rem; margin: .6rem 0; }
+.box { border-radius: 12px; padding: .7rem .9rem; border: 2px solid; }
+.box ul { margin: .3rem 0; }
+.box p { margin: .2rem 0 0; }
+.phone { background: #e7f3ec; border-color: #2f6f4f; }
+.net { background: #fff; border-color: #b9c7bf; }
+.tap { background: #fff; border-color: #b9c7bf; border-style: dashed; }
+.arrow { text-align: center; font-size: .9rem; font-weight: bold; color: #5b6b62; }
+.tap { margin-top: .5rem; }
