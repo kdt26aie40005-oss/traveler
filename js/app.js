@@ -287,6 +287,7 @@
         <video id="video" playsinline muted></video>
         <img id="still" alt="選んだ写真" hidden>
         <div class="cam-chara" id="cam-chara" role="img" aria-label="${Chara.NAME}（指で動かせます）">${Chara.svg(state)}</div>
+        <button class="cam-shutter" id="cam-shot" hidden aria-label="撮影する"></button>
         <div class="cam-empty" id="cam-empty"><p>カメラを起動すると、${Chara.NAME}と一緒に撮影できます。</p></div>
       </div>
       <div class="cam-tools">
@@ -303,14 +304,19 @@
       <p class="safety">⚠ 撮影は立ち止まって。歩きながらの操作はやめましょう。</p>
       <div class="actions">
         <button class="btn" id="cam-start">カメラを起動</button>
-        <button class="btn" id="cam-shot" hidden>撮影する</button>
         <label class="btn ghost">写真を選ぶ<input type="file" accept="image/*" id="cam-file" hidden></label>
       </div>
       <div id="cam-result"></div>
       <div id="cam-extras"></div>
       ${demoBox()}`;
     $("#cam-start").addEventListener("click", startCamera);
-    $("#cam-shot").addEventListener("click", () => takePhoto(mode === "live" ? $("#video") : stillImg));
+    // 連打しても1枚だけ（写真ができるまで次を受け付けない）
+    let busy = false;
+    $("#cam-shot").addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      try { await takePhoto(mode === "live" ? $("#video") : stillImg); } finally { busy = false; }
+    });
     $("#cam-file").addEventListener("change", e => {
       const f = e.target.files[0]; e.target.value = ""; if (!f) return;
       const img = new Image();
@@ -368,7 +374,7 @@
     const angle = () => { const [a, b] = [...pts.values()]; return Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; };
 
     wrap.addEventListener("pointerdown", e => {
-      if (!withChara) return;
+      if (!withChara || e.target.closest("#cam-shot")) return;   // シャッターを押したときはキャラを動かさない
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* 取れない環境でも動かせるように */ }
       if (pts.size === 1 && el.contains(e.target)) {
@@ -432,11 +438,19 @@
       $("#cam-wrap").style.aspectRatio = "";       // 撮影枠は3:4に戻す
       v.hidden = false; $("#still").hidden = true;
       $("#cam-empty").hidden = true; $("#cam-start").hidden = true;
-      $("#cam-shot").hidden = false; $("#cam-shot").textContent = "撮影する";
+      setShutter("live");
       applyCharaPos();
     } catch (e) {
       toast("カメラを使えませんでした。「写真を選ぶ」をお使いください");
     }
+  }
+  // 画面の中のシャッター：カメラのときは丸いボタン、選んだ写真のときは「✓」（この写真で作る）
+  function setShutter(m) {
+    const b = $("#cam-shot");
+    b.hidden = false;
+    b.classList.toggle("still", m === "still");
+    b.textContent = m === "still" ? "✓" : "";
+    b.setAttribute("aria-label", m === "still" ? "この写真で作る" : "撮影する");
   }
   function stopCamera() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
 
@@ -450,7 +464,7 @@
     $("#cam-wrap").style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
     $("#cam-empty").hidden = true;
     $("#cam-start").hidden = false; $("#cam-start").textContent = "カメラで撮る";
-    $("#cam-shot").hidden = false; $("#cam-shot").textContent = "この写真で作る";
+    setShutter("still");
     applyCharaPos();
     $("#cam-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -633,7 +647,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.4.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.4.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));

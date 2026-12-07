@@ -171,3 +171,16 @@ h4 { font-size: .95rem; margin: 1rem 0 .3rem; }
 .demo-box summary { cursor: pointer; font-weight: bold; font-size: .9rem; min-height: 32px; }
 .demo-box label { display: block; margin: .4rem 0; font-size: .9rem; }
 .demo-box select { font: inherit; padding: .3rem; max-width: 100%; }
+
+/* 画面の中のシャッター */
+.cam-shutter {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 2;
+  width: 72px; height: 72px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.35);
+  box-shadow: 0 2px 8px rgba(0,0,0,.4); cursor: pointer; padding: 0;
+  color: var(--green); font-size: 2rem; font-weight: bold; line-height: 1;
+}
+.cam-shutter::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #fff; }
+.cam-shutter:active::after { inset: 9px; }
+.cam-shutter.still::after { display: none; }
+.cam-shutter.still { background: #fff; }
+.cam-chara { z-index: 1; }
