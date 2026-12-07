@@ -266,20 +266,37 @@
   }
 
   // ---------- カメラ（キャラと一緒に撮る） ----------
-  let stream = null, nearest = null;
+  // mode：idle（起動前）／live（カメラの映像）／still（選んだ写真）
+  let stream = null, nearest = null, mode = "idle", stillImg = null, withChara = true;
+  // キャラの位置と大きさ：撮影枠に対する割合（cx・cy＝キャラの中心、w＝幅）
+  const POS_DEF = { cx: 0.82, cy: 0.86, w: 0.3 };
+  const W_MIN = 0.12, W_MAX = 0.8;
+  const CH_RATIO = 1.05;  // キャラの絵の 高さ÷幅
+  const pos = () => state.camChara || (state.camChara = { ...POS_DEF });
+
   function renderCamera() {
     const el = $("#tab-camera");
     if (!on("chara")) {
       el.innerHTML = `<p class="pad">キャラ機能はOFFになっています。設定からONにできます。</p>`;
       return;
     }
+    mode = "idle"; stillImg = null;
     el.innerHTML = `
-      <div class="cam-wrap">
+      <div class="cam-wrap" id="cam-wrap">
         <video id="video" playsinline muted></video>
-        <img id="still" alt="" hidden>
-        <div class="cam-chara" id="cam-chara">${Chara.svg(state)}</div>
+        <img id="still" alt="選んだ写真" hidden>
+        <div class="cam-chara" id="cam-chara" role="img" aria-label="${Chara.NAME}（指で動かせます）">${Chara.svg(state)}</div>
         <div class="cam-empty" id="cam-empty"><p>カメラを起動すると、${Chara.NAME}と一緒に撮影できます。</p></div>
       </div>
+      <div class="cam-tools">
+        <button class="btn ghost small" id="cam-toggle"></button>
+        <span class="cam-size" id="cam-size">
+          <button class="btn ghost small" id="cam-smaller" aria-label="キャラを小さく">小さく</button>
+          <button class="btn ghost small" id="cam-bigger" aria-label="キャラを大きく">大きく</button>
+          <button class="btn ghost small" id="cam-reset">元の位置</button>
+        </span>
+      </div>
+      <p class="small cam-hint" id="cam-hint">${Chara.NAME}は指で動かせます。2本の指で広げる・つまむと大きさが変わります。</p>
       <p class="safety">⚠ 撮影は立ち止まって。歩きながらの操作はやめましょう。</p>
       <div class="actions">
         <button class="btn" id="cam-start">カメラを起動</button>
@@ -289,14 +306,86 @@
       <div id="cam-result"></div>
       <div id="cam-extras"></div>`;
     $("#cam-start").addEventListener("click", startCamera);
-    $("#cam-shot").addEventListener("click", () => takePhoto($("#video")));
+    $("#cam-shot").addEventListener("click", () => takePhoto(mode === "live" ? $("#video") : stillImg));
     $("#cam-file").addEventListener("change", e => {
-      const f = e.target.files[0]; if (!f) return;
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
       const img = new Image();
-      img.onload = () => { takePhoto(img); URL.revokeObjectURL(img.src); };
+      img.onload = () => showStill(img);
       img.src = URL.createObjectURL(f);
     });
+    $("#cam-toggle").addEventListener("click", () => { withChara = !withChara; applyCharaPos(); });
+    $("#cam-smaller").addEventListener("click", () => resizeChara(pos().w / 1.15));
+    $("#cam-bigger").addEventListener("click", () => resizeChara(pos().w * 1.15));
+    $("#cam-reset").addEventListener("click", () => { state.camChara = { ...POS_DEF }; applyCharaPos(); Store.save(); });
+    setupCharaGestures();
+    applyCharaPos();
     renderCamExtras();
+  }
+
+  // 画面のキャラに、今の位置・大きさ・表示／非表示を反映する
+  function applyCharaPos() {
+    const p = pos(), el = $("#cam-chara"), wrap = $("#cam-wrap");
+    if (!el) return;
+    // 枠からはみ出さないように中心を収める
+    const hw = p.w / 2, hh = p.w * CH_RATIO * wrap.clientWidth / Math.max(1, wrap.clientHeight) / 2;
+    p.cx = Math.min(1 - hw, Math.max(hw, p.cx));
+    p.cy = Math.min(1 - hh, Math.max(hh, p.cy));
+    el.style.left = p.cx * 100 + "%";
+    el.style.top = p.cy * 100 + "%";
+    el.style.width = p.w * 100 + "%";
+    el.hidden = !withChara;
+    $("#cam-toggle").textContent = withChara ? "キャラなしで撮る" : `${Chara.NAME}と撮る`;
+    $("#cam-size").hidden = !withChara;
+    $("#cam-hint").hidden = !withChara;
+  }
+  function resizeChara(w) {
+    pos().w = Math.min(W_MAX, Math.max(W_MIN, w));
+    applyCharaPos(); Store.save();
+  }
+
+  // 指の操作：1本指でキャラを動かす、2本指で大きさを変える（枠のどこでも）
+  function setupCharaGestures() {
+    const wrap = $("#cam-wrap"), el = $("#cam-chara");
+    const pts = new Map();
+    let drag = null, pinch = null;
+    const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+
+    wrap.addEventListener("pointerdown", e => {
+      if (!withChara) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* 取れない環境でも動かせるように */ }
+      if (pts.size === 1 && el.contains(e.target)) {
+        drag = { x: e.clientX, y: e.clientY, cx: pos().cx, cy: pos().cy };
+        el.classList.add("dragging");
+      } else if (pts.size === 2) {
+        drag = null; el.classList.remove("dragging");
+        pinch = { d: dist(), w: pos().w };
+      }
+    });
+    wrap.addEventListener("pointermove", e => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size === 2) {
+        pos().w = Math.min(W_MAX, Math.max(W_MIN, pinch.w * dist() / Math.max(1, pinch.d)));
+        applyCharaPos();
+      } else if (drag) {
+        const r = wrap.getBoundingClientRect();
+        pos().cx = drag.cx + (e.clientX - drag.x) / r.width;
+        pos().cy = drag.cy + (e.clientY - drag.y) / r.height;
+        applyCharaPos();
+      }
+    });
+    const end = e => {
+      if (!pts.delete(e.pointerId)) return;
+      if (pts.size < 2) pinch = null;
+      if (pts.size === 0) {
+        el.classList.remove("dragging");
+        drag = null;
+        Store.save();
+      }
+    };
+    wrap.addEventListener("pointerup", end);
+    wrap.addEventListener("pointercancel", end);
   }
 
   function renderCamExtras() {
@@ -321,12 +410,32 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
       const v = $("#video"); v.srcObject = stream; await v.play();
-      $("#cam-empty").hidden = true; $("#cam-start").hidden = true; $("#cam-shot").hidden = false;
+      mode = "live";
+      $("#cam-wrap").style.aspectRatio = "";       // 撮影枠は3:4に戻す
+      v.hidden = false; $("#still").hidden = true;
+      $("#cam-empty").hidden = true; $("#cam-start").hidden = true;
+      $("#cam-shot").hidden = false; $("#cam-shot").textContent = "撮影する";
+      applyCharaPos();
     } catch (e) {
       toast("カメラを使えませんでした。「写真を選ぶ」をお使いください");
     }
   }
   function stopCamera() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
+
+  // 選んだ写真を撮影枠に出す（写真の縦横の比率に枠を合わせるので、切り取られない）
+  function showStill(img) {
+    stopCamera();
+    if (stillImg) URL.revokeObjectURL(stillImg.src);
+    stillImg = img; mode = "still";
+    const s = $("#still");
+    s.src = img.src; s.hidden = false; $("#video").hidden = true;
+    $("#cam-wrap").style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+    $("#cam-empty").hidden = true;
+    $("#cam-start").hidden = false; $("#cam-start").textContent = "カメラで撮る";
+    $("#cam-shot").hidden = false; $("#cam-shot").textContent = "この写真で作る";
+    applyCharaPos();
+    $("#cam-wrap").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   function charaImage() {
     return new Promise(res => {
@@ -348,16 +457,25 @@
   }
 
   async function takePhoto(src) {
+    if (!src) return;
     const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
     if (!w) return;
-    const scale = Math.min(1, 1600 / Math.max(w, h));
+    // 画面に見えている範囲だけを切り取る（カメラの映像は枠より広いことがある）
+    const wrap = $("#cam-wrap");
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    const k = Math.max(W / w, H / h);          // 枠いっぱいに映すときの倍率（object-fit: cover と同じ）
+    const sw = W / k, sh = H / k, sx = (w - sw) / 2, sy = (h - sh) / 2;
+    const scale = Math.min(1, 1600 / Math.max(sw, sh));
     const c = document.createElement("canvas");
-    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
     const ctx = c.getContext("2d");
-    ctx.drawImage(src, 0, 0, c.width, c.height);
-    const ch = await charaImage();
-    const cw = c.width * 0.3;
-    ctx.drawImage(ch, c.width - cw - c.width * 0.03, c.height - cw * 1.05 - c.height * 0.02, cw, cw * 1.05);
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    if (withChara) {
+      // 画面で見えている位置・大きさのまま重ねる
+      const p = pos(), ch = await charaImage();
+      const cw = c.width * p.w, chh = cw * CH_RATIO;
+      ctx.drawImage(ch, c.width * p.cx - cw / 2, c.height * p.cy - chh / 2, cw, chh);
+    }
     if (state.settings.logo) {
       const fs = Math.round(c.width * 0.035);
       ctx.font = `bold ${fs}px sans-serif`;
@@ -435,7 +553,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.2.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.3.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
