@@ -267,7 +267,7 @@
 
   // ---------- カメラ（キャラと一緒に撮る） ----------
   // mode：idle（起動前）／live（カメラの映像）／still（選んだ写真）
-  let stream = null, nearest = null, mode = "idle", stillImg = null, withChara = true;
+  let stream = null, mode = "idle", stillImg = null, withChara = true;
   // キャラの位置と大きさ：撮影枠に対する割合（cx・cy＝キャラの中心、w＝幅）、rot＝角度（度、右回りが＋）
   const POS_DEF = { cx: 0.82, cy: 0.86, w: 0.3, rot: 0 };
   const ROT_STEP = 15, ROT_SNAP = 4;   // ボタン1回で回す角度／まっすぐに吸い付く範囲
@@ -307,7 +307,8 @@
         <label class="btn ghost">写真を選ぶ<input type="file" accept="image/*" id="cam-file" hidden></label>
       </div>
       <div id="cam-result"></div>
-      <div id="cam-extras"></div>`;
+      <div id="cam-extras"></div>
+      ${demoBox()}`;
     $("#cam-start").addEventListener("click", startCamera);
     $("#cam-shot").addEventListener("click", () => takePhoto(mode === "live" ? $("#video") : stillImg));
     $("#cam-file").addEventListener("change", e => {
@@ -323,6 +324,9 @@
     $("#cam-right").addEventListener("click", () => rotateChara((pos().rot || 0) + ROT_STEP));
     $("#cam-reset").addEventListener("click", () => { state.camChara = { ...POS_DEF }; applyCharaPos(); Store.save(); });
     setupCharaGestures();
+    // 撮影場所を変えたら「歩いて移動した」扱いにする（移動の速さの判定に引っかからないように）
+    $("#demo-spot").addEventListener("change", e => { demoSpot = e.target.value; state.lastFix = null; });
+    $("#demo-time").addEventListener("change", e => { demoTime = e.target.value; });
     applyCharaPos();
     renderCamExtras();
   }
@@ -459,15 +463,67 @@
     });
   }
 
-  function findNearest() {
+  // デモ用：鎌倉にいなくても判定を試せるように、撮影場所と時刻を選べる（製品版では外す）
+  let demoSpot = "", demoTime = "";
+  function demoBox() {
+    return `<details class="demo-box"><summary>デモ用：撮影場所と時刻を選ぶ</summary>
+      <p class="small">鎌倉にいなくても、成長の判定を試せます。製品版にはありません。</p>
+      <label>撮影場所 <select id="demo-spot"><option value="">実際の現在地を使う</option>
+        ${R.spots.map(s => `<option value="${s.id}" ${demoSpot === s.id ? "selected" : ""}>${esc(s.name)}${s.famous ? "" : "（穴場）"}</option>`).join("")}
+        <option value="far" ${demoSpot === "far" ? "selected" : ""}>スポットから離れた場所</option></select></label>
+      <label>時刻 <select id="demo-time">
+        ${[["", "今の時刻"], ["day", "昼（12時）"], ["twilight", "夕方（日の入り30分後）"], ["night", "夜（23時）"]]
+          .map(([v, l]) => `<option value="${v}" ${demoTime === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </details>`;
+  }
+  function shotTime(lat, lng) {
+    const now = new Date();
+    if (demoTime === "day") now.setHours(12, 0, 0, 0);
+    if (demoTime === "night") now.setHours(23, 0, 0, 0);
+    if (demoTime === "twilight") return new Date(Fair.sunTimes(now, lat, lng).set.getTime() + 30 * 60000);
+    return now;
+  }
+
+  // 位置情報を初めて使う前に、使い方を説明する（「使う」「使わない」を選んでもらう）
+  function askGeo() {
     return new Promise(res => {
-      if (!navigator.geolocation) return res(null);
-      navigator.geolocation.getCurrentPosition(p => {
-        const here = { lat: p.coords.latitude, lng: p.coords.longitude };
-        const near = R.spots.map(s => ({ s, d: distM(here, s) })).sort((a, b) => a.d - b.d)[0];
-        res(near && near.d < 200 ? near.s : null);
-      }, () => res(null), { timeout: 8000, maximumAge: 60000 });
+      $("#sheet-body").innerHTML = `
+        <h2 class="sheet-title">撮影の瞬間だけ、位置情報を使います</h2>
+        <p>${Chara.NAME}の成長や限定衣装は、観光スポットの近くで撮ったときにもらえます。それを確かめるために、<b>撮影ボタンを押した瞬間に1回だけ</b>現在地を調べます。</p>
+        <ul class="small">
+          <li>現在地は外部に送りません。このスマホの中だけで判定します。</li>
+          <li>写真には位置情報を残しません。</li>
+          <li>使わなくても、撮影・保存・共有はできます（成長はお休みになります）。</li>
+        </ul>
+        <p class="small">このあと、スマホから「位置情報の利用を許可しますか？」と聞かれたら「許可」を選んでください。</p>
+        <div class="actions">
+          <button class="btn" id="geo-yes">位置情報を使う</button>
+          <button class="btn ghost" id="geo-no">使わずに撮る</button>
+        </div>`;
+      openSheet();
+      const done = v => { closeSheet(); res(v); };
+      $("#geo-yes").addEventListener("click", () => done(true));
+      $("#geo-no").addEventListener("click", () => done(false));
+      // ×や外側を押して閉じたときは「今回は使わない」（次回また聞く）
+      $("#sheet .sheet-close").addEventListener("click", () => res(null), { once: true });
+      $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") res(null); });
     });
+  }
+
+  async function getFix() {
+    if (demoSpot === "far") return { lat: R.base.lat - 0.02, lng: R.base.lng - 0.02, acc: 15 };
+    if (demoSpot) { const s = R.spots.find(x => x.id === demoSpot); return { lat: s.lat + 0.0003, lng: s.lng, acc: 15 }; }
+    if (state.settings.useGeo == null) {
+      const ok = await askGeo();
+      if (ok === null) return { error: "denied" };   // 閉じただけのときは、次回また聞く
+      state.settings.useGeo = ok; Store.save();
+    }
+    if (!state.settings.useGeo) return { error: "denied" };
+    if (!navigator.geolocation) return { error: "unavailable" };
+    return new Promise(res => navigator.geolocation.getCurrentPosition(
+      p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+      e => res({ error: e.code === 1 ? "denied" : "unavailable" }),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }));
   }
 
   async function takePhoto(src) {
@@ -484,6 +540,7 @@
     c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
     const ctx = c.getContext("2d");
     ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const hash = Fair.dhash(c, 0, 0, c.width, c.height);
     if (withChara) {
       // 画面で見えている位置・大きさのまま重ねる
       const p = pos(), ch = await charaImage();
@@ -504,15 +561,19 @@
     const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
     const url = URL.createObjectURL(blob);
 
-    nearest = await findNearest();
-    const lvl = nearest ? Crowd.level(nearest, new Date(), new Date().getHours() + 0.5) : null;
-    const r = Chara.addShot(state, nearest, lvl);
+    const fix = await getFix();
+    const now = shotTime(fix.lat ?? R.base.lat, fix.lng ?? R.base.lng);
+    const v = Fair.judge(state, { fix, now, spots: R.spots, hash, crowdLevel: (s, t) => Crowd.level(s, t, t.getHours() + 0.5) });
+    const r = Chara.addShot(state, v);
 
     $("#cam-result").innerHTML = `
       <img class="result-img" src="${url}" alt="撮影した写真">
       <div class="result-box">
         <p><b>${r.gained ? `${Chara.NAME}が ${r.gained} 成長しました！` : "撮影しました"}</b>${r.levelUp ? `　🎉 Lv.${Chara.lv(state)}になりました` : ""}</p>
-        <ul class="small">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        ${r.reasons.length ? `<ul class="small">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        ${v.line ? `<div class="chara-line"><div class="chara-line-pic">${Chara.svg(state, { mood: "tired" })}</div><p>${esc(v.line)}</p></div>
+          <p class="small">夜は成長しませんが、撮影・保存・共有はできます。</p>` : ""}
+        ${v.notes.map(x => `<p class="small note">${esc(x)}</p>`).join("")}
         ${r.newCostume ? `<p>🎁 衣装「${esc(r.newCostume.name)}」をもらいました！</p>` : ""}
         <p class="small">ハッシュタグの例：#穴場さんぽ #${esc(R.name)}さんぽ（地名を入れるかはお好みで）</p>
         <div class="actions"><button class="btn" id="share">共有する</button>
@@ -538,6 +599,7 @@
       <fieldset><legend>文字の大きさ</legend>
         <div class="seg">${sizes.map(([v, l]) => `<button class="btn ghost small ${st.fontScale === v ? "on" : ""}" data-fs="${v}">${l}</button>`).join("")}</div>
       </fieldset>
+      <label class="switch"><input type="checkbox" id="s-geo" ${st.useGeo !== false ? "checked" : ""}> 撮影するときに位置情報を使う（成長・限定衣装に必要）</label>
       <label class="switch"><input type="checkbox" id="s-logo" ${st.logo ? "checked" : ""}> 写真の隅にアプリ名を入れる</label>
 
       <h3>使う機能</h3>
@@ -571,13 +633,14 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.3.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.4.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
     $("#tab-settings").querySelectorAll("[data-feature]").forEach(c => c.addEventListener("change", () => {
       st.features[c.dataset.feature] = c.checked; Store.save(); applySettings();
     }));
+    $("#s-geo").addEventListener("change", e => { st.useGeo = e.target.checked; Store.save(); });
     $("#s-logo").addEventListener("change", e => { st.logo = e.target.checked; Store.save(); });
     $("#s-export").addEventListener("click", exportBackup);
     $("#s-import").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) importBackup(f); });

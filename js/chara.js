@@ -47,23 +47,31 @@ const Chara = (() => {
   }
 
   // 撮影1回ぶんの経験値を計算して反映する
-  // nearSpot: 近くのスポット（なければnull）, lvl: そのスポットのいまの混雑
-  function addShot(state, nearSpot, lvl) {
-    const today = Crowd.ymd(new Date());
+  // v：Fair.judge の結果（grow・spot・band・lvl・similar・notes）
+  const BASE = 10, BONUS_HIDDEN = 10, BONUS_QUIET = 5;
+  const TWILIGHT_RATE = 0.25;   // 朝夕はボーナスの1/4だけ（通常10・ボーナス20なら12〜13）
+  function addShot(state, v) {
     const result = { gained: 0, reasons: [], newCostume: null, levelUp: false };
     const before = lv(state);
-    if (nearSpot && state.lastShot[nearSpot.id] === today) {
-      result.reasons.push(`「${nearSpot.name}」での成長は今日はもう済んでいます（1日1回まで）`);
-    } else {
-      let g = 10;
-      result.reasons.push("撮影 +10");
-      if (nearSpot && !nearSpot.famous) { g += 10; result.reasons.push("穴場で撮影 +10"); }
-      if (nearSpot && lvl && lvl.key === "low") { g += 5; result.reasons.push("空いている時間 +5"); }
-      if (!nearSpot) result.reasons.push("（位置情報がないか、スポットから離れているため基本の経験値のみ）");
-      if (nearSpot) state.lastShot[nearSpot.id] = today;
+    if (v.grow) {
+      const s = v.spot;
+      let bonus = 0;
+      result.reasons.push(`「${s.name}」で撮影 +${BASE}`);
+      if (!s.famous) { bonus += BONUS_HIDDEN; result.reasons.push(`穴場で撮影 +${BONUS_HIDDEN}`); }
+      if (v.lvl && v.lvl.key === "low") { bonus += BONUS_QUIET; result.reasons.push(`空いている時間 +${BONUS_QUIET}`); }
+      let g = BASE + bonus;
+      if (v.band.key === "twilight" && bonus) {
+        g = BASE + Math.round(bonus * TWILIGHT_RATE);
+        result.reasons.push(`朝・夕方の時間帯のため、ボーナスは少しだけ（合計 +${g}）`);
+      }
+      if (v.similar) {
+        g = Math.ceil(g / 2);
+        result.reasons.push(`最近の写真とよく似ているため半分に（合計 +${g}）`);
+      }
       state.exp += g;
       result.gained = g;
-      if (nearSpot && !nearSpot.famous && !state.costumes.includes("ajisai")) {
+      // 限定衣装：昼か朝夕に、穴場で撮るともらえる
+      if (!s.famous && !state.costumes.includes("ajisai")) {
         state.costumes.push("ajisai");
         result.newCostume = COSTUMES.ajisai;
       }

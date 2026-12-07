@@ -161,3 +161,13 @@ h4 { font-size: .95rem; margin: 1rem 0 .3rem; }
 .switch.feature { align-items: flex-start; padding: .4rem 0; line-height: 1.4; }
 .switch.feature input { margin-top: .15rem; flex: none; }
 .btn.danger { color: var(--high); border-color: var(--high); }
+
+/* 撮影結果：キャラの一言・注意 */
+.chara-line { display: flex; gap: .6rem; align-items: center; background: var(--green-l); border-radius: 12px; padding: .5rem .7rem; margin: .5rem 0; }
+.chara-line-pic { width: 52px; flex: none; }
+.chara-line p { margin: 0; font-weight: bold; }
+.result-box .note { margin: .3rem 0; }
+.demo-box { margin: 1.2rem 0; border: 1px dashed var(--line); border-radius: 12px; padding: .5rem .8rem; background: #fff; }
+.demo-box summary { cursor: pointer; font-weight: bold; font-size: .9rem; min-height: 32px; }
+.demo-box label { display: block; margin: .4rem 0; font-size: .9rem; }
+.demo-box select { font: inherit; padding: .3rem; max-width: 100%; }
