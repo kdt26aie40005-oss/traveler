@@ -1,20 +1,6 @@
 // 旅の相棒キャラ（仮名：あなぽ）— オリジナルキャラのデモ用の絵
 // 成長段階：Lv1〜2 芽 / Lv3〜4 双葉 / Lv5〜 花
-const Store = (() => {
-  const KEY = "anaba-sanpo-demo";
-  const DEF = { exp: 0, photos: 0, costumes: [], wearing: null, lastShot: {}, settings: { fontScale: 1, logo: true, chara: true } };
-  let mem = null;
-  function load() {
-    if (mem) return mem;
-    try { mem = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || "{}")); }
-    catch (e) { mem = structuredClone(DEF); }
-    mem.settings = Object.assign({}, DEF.settings, mem.settings);
-    return mem;
-  }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* 保存できない環境では画面を閉じるまで保持 */ } }
-  function reset() { mem = structuredClone(DEF); try { localStorage.removeItem(KEY); } catch (e) {} }
-  return { load, save, reset };
-})();
+// ※保存の仕組み（Store）は js/store.js
 
 const Chara = (() => {
   const NAME = "あなぽ";

@@ -1,9 +1,16 @@
 // 穴場さんぽ デモ — 画面の動き
-(() => {
+(async () => {
   const R = window.REGION;
-  const state = Store.load();
+  let state = await Store.load();
   const $ = (sel, el = document) => el.querySelector(sel);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // ---------- 機能のON/OFF ----------
+  // 機能を増やしたら、ここに足す（設定画面に自動で並ぶ）
+  const FEATURES = [
+    { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" }
+  ];
+  const on = key => state.settings.features[key] !== false;
 
   // ---------- 共通の計算 ----------
   function distM(a, b) {
@@ -92,7 +99,7 @@
       </ul>
       <button class="btn ghost" id="use-gps">現在地からの距離にする</button>
 
-      ${state.settings.chara ? `<h2>旅の相棒</h2>
+      ${on("chara") ? `<h2>旅の相棒</h2>
       <div class="buddy" role="button" tabindex="0" id="buddy">
         <div class="buddy-pic">${Chara.svg(state)}</div>
         <div><b>${Chara.NAME}</b>（仮） Lv.${Chara.lv(state)}<br>
@@ -262,7 +269,7 @@
   let stream = null, nearest = null;
   function renderCamera() {
     const el = $("#tab-camera");
-    if (!state.settings.chara) {
+    if (!on("chara")) {
       el.innerHTML = `<p class="pad">キャラ機能はOFFになっています。設定からONにできます。</p>`;
       return;
     }
@@ -395,16 +402,32 @@
       <fieldset><legend>文字の大きさ</legend>
         <div class="seg">${sizes.map(([v, l]) => `<button class="btn ghost small ${st.fontScale === v ? "on" : ""}" data-fs="${v}">${l}</button>`).join("")}</div>
       </fieldset>
-      <label class="switch"><input type="checkbox" id="s-chara" ${st.chara ? "checked" : ""}> キャラ機能を使う</label>
       <label class="switch"><input type="checkbox" id="s-logo" ${st.logo ? "checked" : ""}> 写真の隅にアプリ名を入れる</label>
+
+      <h3>使う機能</h3>
+      <p class="small">使わない機能はOFFにすると、画面から消えます。保存したデータは消えません。</p>
+      ${FEATURES.map(f => `<label class="switch feature"><input type="checkbox" data-feature="${f.key}" ${on(f.key) ? "checked" : ""}>
+        <span><b>${esc(f.name)}</b><br><span class="small">${esc(f.note)}</span></span></label>`).join("")}
 
       <h3>ホーム画面に追加しましょう</h3>
       <p class="small">iPhone：Safariの共有ボタン →「ホーム画面に追加」。Android：Chromeのメニュー →「ホーム画面に追加」。<br>
       追加すると、電波がなくても開けるようになり、保存したデータも消えにくくなります。</p>
 
       <h3>データ</h3>
-      <p class="small">このデモのデータは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みを除く）。</p>
-      <button class="btn ghost" id="s-reset">保存したデータをすべて消す</button>
+      <p class="small">データは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みを除く）。</p>
+      <p class="small" id="s-protect">${Store.available ? "" : "⚠ この環境では保存ができないため、画面を閉じるとデータが消えます（プライベートブラウズなど）。"}</p>
+
+      <h4>バックアップ</h4>
+      <p class="small">機種変更やデータが消えたときのために、ファイルに書き出しておけます。地図の画像は入りません。<br>
+      ファイルには旅の記録や写真が入ります。人に送らないでください。</p>
+      <div class="actions">
+        <button class="btn ghost" id="s-export">ファイルに書き出す</button>
+        <label class="btn ghost">ファイルから読み込む<input type="file" accept=".json,application/json" id="s-import" hidden></label>
+      </div>
+
+      <h4>データの削除</h4>
+      <button class="btn ghost danger" id="s-reset">保存したデータをすべて消す</button>
+      <p class="small" id="s-reset-note" hidden>キャラの成長・設定・旅の記録がすべて消え、元に戻せません。消す場合は、もう一度押してください。</p>
 
       <h3>出典・ライセンス</h3>
       <ul class="small">
@@ -412,20 +435,70 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.1.2 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.2.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
-    $("#s-chara").addEventListener("change", e => { st.chara = e.target.checked; Store.save(); applySettings(); });
+    $("#tab-settings").querySelectorAll("[data-feature]").forEach(c => c.addEventListener("change", () => {
+      st.features[c.dataset.feature] = c.checked; Store.save(); applySettings();
+    }));
     $("#s-logo").addEventListener("change", e => { st.logo = e.target.checked; Store.save(); });
-    $("#s-reset").addEventListener("click", () => {
-      if (confirm("キャラの成長や設定をすべて消します。よろしいですか？")) { Store.reset(); location.reload(); }
+    $("#s-export").addEventListener("click", exportBackup);
+    $("#s-import").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) importBackup(f); });
+
+    // 「すべて消す」は2回押して確定（1回目で説明を出す）
+    let armed = false;
+    $("#s-reset").addEventListener("click", async () => {
+      if (!armed) {
+        armed = true;
+        $("#s-reset").textContent = "本当に消す";
+        $("#s-reset-note").hidden = false;
+        return;
+      }
+      await Store.reset();
+      location.reload();
     });
+    if (Store.available) Store.protect().then(ok => {
+      const el = $("#s-protect");
+      if (el) el.textContent = ok ? "✓ スマホの容量が少なくなっても、このデータは消されない設定になっています。"
+        : "スマホの容量が少なくなると、ブラウザがデータを消すことがあります。ホーム画面に追加し、ときどきバックアップしてください。";
+    });
+  }
+
+  // ---------- バックアップ ----------
+  async function exportBackup() {
+    const data = await Store.exportData();
+    const d = new Date();
+    const name = `anaba-sanpo-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.json`;
+    const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const file = new File([blob], name, { type: "application/json" });
+    // スマホは共有メニュー（「ファイルに保存」など）、PCはダウンロード
+    const phone = matchMedia("(pointer: coarse)").matches;
+    if (phone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast("バックアップを書き出しました");
+  }
+
+  async function importBackup(file) {
+    let obj;
+    try { obj = JSON.parse(await file.text()); }
+    catch (e) { return toast("ファイルを読み込めませんでした。書き出したファイルを選んでください"); }
+    const when = obj?.exportedAt ? new Date(obj.exportedAt).toLocaleString("ja-JP") : "日時不明";
+    if (!confirm(`${when} のバックアップで、今のデータを置き換えます。今のデータは消えます。よろしいですか？`)) return;
+    try { await Store.importData(obj); }
+    catch (e) { return toast(e.message); }
+    location.reload();
   }
 
   function applySettings() {
     document.documentElement.style.setProperty("--fs", state.settings.fontScale);
-    $('.tabbar [data-tab="camera"]').hidden = !state.settings.chara;
+    $('.tabbar [data-tab="camera"]').hidden = !on("chara");
   }
 
   // ---------- その他 ----------

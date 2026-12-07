@@ -149,3 +149,9 @@ fieldset { border: 1px solid var(--line); border-radius: 12px; padding: .6rem .8
 
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #333; color: #fff; padding: .6rem 1rem; border-radius: 10px; z-index: 2000; width: max-content; max-width: 90vw; font-size: .9rem; }
 .toast[hidden] { display: none; }
+
+/* 設定（使う機能・データ） */
+h4 { font-size: .95rem; margin: 1rem 0 .3rem; }
+.switch.feature { align-items: flex-start; padding: .4rem 0; line-height: 1.4; }
+.switch.feature input { margin-top: .15rem; flex: none; }
+.btn.danger { color: var(--high); border-color: var(--high); }
