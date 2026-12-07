@@ -1,5 +1,5 @@
 // 電波がなくても開けるようにするための仕組み（Service Worker）
-const VERSION = "v0.4.1";
+const VERSION = "v0.5.0";
 const APP = "app-" + VERSION;
 const TILES = "tiles";
 const FILES = [

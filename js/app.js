@@ -63,7 +63,8 @@
     const hidden = R.spots.filter(s => !s.famous)
       .map(s => ({ s, lvl: Crowd.level(s, d, viewHour), min: walkMin(origin, s) }))
       .filter(x => x.lvl.key !== "closed" && x.min <= 30)
-      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key]) || a.min - b.min)
+      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key])
+        || (!!Chara.liked(state, b.s, true) - !!Chara.liked(state, a.s, true)) || a.min - b.min)
       .slice(0, 6);
     const hours = [];
     for (let h = 8; h <= 17; h++) hours.push(`<option value="${h + 0.5}" ${Math.floor(viewHour) === h ? "selected" : ""}>${h}時台</option>`);
@@ -95,14 +96,16 @@
       <h2>いま空いていそうな穴場 <small>（${esc(origin.name)}から）</small></h2>
       <ul class="cards">
         ${hidden.map(x => `<li class="card"><button class="card-main" data-spot="${x.s.id}">
-          <span class="name">${esc(x.s.name)}</span><span class="walk">徒歩${x.min}分</span>${badge(x.lvl)}</button></li>`).join("")}
+          <span class="name">${esc(x.s.name)}${Chara.liked(state, x.s, true) ? ` <span class="like" title="${esc(Chara.persona(state).name)}の好きな場所">${Chara.persona(state).mark}</span>` : ""}</span>
+          <span class="walk">徒歩${x.min}分</span>${badge(x.lvl)}</button></li>`).join("")}
       </ul>
       <button class="btn ghost" id="use-gps">現在地からの距離にする</button>
 
       ${on("chara") ? `<h2>旅の相棒</h2>
       <div class="buddy" role="button" tabindex="0" id="buddy">
         <div class="buddy-pic">${Chara.svg(state)}</div>
-        <div><b>${Chara.NAME}</b>（仮） Lv.${Chara.lv(state)}<br>
+        <div><b>${Chara.NAME}</b>（仮）${personaTag()} Lv.${Chara.lv(state)}<br>
+        ${Chara.persona(state) ? `<span class="buddy-say">「${esc(Chara.pick(Chara.persona(state).greet, d.getDate()))}」</span><br>` : ""}
         <span class="small">穴場や空いている時間に撮ると、よく育ちます。</span>
         <div class="bar" aria-label="次のレベルまで"><i style="width:${(state.exp % Chara.EXP_PER_LV) / Chara.EXP_PER_LV * 100}%"></i></div></div>
       </div>` : ""}
@@ -110,6 +113,8 @@
     $("#hour").addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
     $("#use-gps").addEventListener("click", useGps);
     $("#buddy")?.addEventListener("click", () => showTab("camera"));
+    // 初めて開いたときは、性格を決める質問を出す（スキップしたら出さない）
+    if (on("chara") && !state.flags.personaAsked) openPersona();
     $("#tab-home").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
   }
 
@@ -584,6 +589,7 @@
       <img class="result-img" src="${url}" alt="撮影した写真">
       <div class="result-box">
         <p><b>${r.gained ? `${Chara.NAME}が ${r.gained} 成長しました！` : "撮影しました"}</b>${r.levelUp ? `　🎉 Lv.${Chara.lv(state)}になりました` : ""}</p>
+        ${r.line ? `<div class="chara-line"><div class="chara-line-pic">${Chara.svg(state)}</div><p>${esc(r.line)}</p></div>` : ""}
         ${r.reasons.length ? `<ul class="small">${r.reasons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
         ${v.line ? `<div class="chara-line"><div class="chara-line-pic">${Chara.svg(state, { mood: "tired" })}</div><p>${esc(v.line)}</p></div>
           <p class="small">夜は成長しませんが、撮影・保存・共有はできます。</p>` : ""}
@@ -621,6 +627,10 @@
       ${FEATURES.map(f => `<label class="switch feature"><input type="checkbox" data-feature="${f.key}" ${on(f.key) ? "checked" : ""}>
         <span><b>${esc(f.name)}</b><br><span class="small">${esc(f.note)}</span></span></label>`).join("")}
 
+      ${on("chara") ? `<h3>${Chara.NAME}の性格</h3>
+      <p>${Chara.persona(state) ? `${Chara.persona(state).mark} ${esc(Chara.persona(state).name)}<br><span class="small">${esc(Chara.persona(state).desc)}</span>` : "まだ決めていません"}</p>
+      <button class="btn ghost small" id="s-persona">性格を${Chara.persona(state) ? "変える" : "決める"}</button>` : ""}
+
       <h3>ホーム画面に追加しましょう</h3>
       <p class="small">iPhone：Safariの共有ボタン →「ホーム画面に追加」。Android：Chromeのメニュー →「ホーム画面に追加」。<br>
       追加すると、電波がなくても開けるようになり、保存したデータも消えにくくなります。</p>
@@ -647,7 +657,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.4.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.5.0 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
@@ -655,6 +665,7 @@
       st.features[c.dataset.feature] = c.checked; Store.save(); applySettings();
     }));
     $("#s-geo").addEventListener("change", e => { st.useGeo = e.target.checked; Store.save(); });
+    $("#s-persona")?.addEventListener("click", openPersona);
     $("#s-logo").addEventListener("change", e => { st.logo = e.target.checked; Store.save(); });
     $("#s-export").addEventListener("click", exportBackup);
     $("#s-import").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) importBackup(f); });
@@ -676,6 +687,72 @@
       if (el) el.textContent = ok ? "✓ スマホの容量が少なくなっても、このデータは消されない設定になっています。"
         : "スマホの容量が少なくなると、ブラウザがデータを消すことがあります。ホーム画面に追加し、ときどきバックアップしてください。";
     });
+  }
+
+  // ---------- 性格を決める（質問3問。おすすめを出し、ほかも選べる。スキップ可） ----------
+  const personaTag = () => Chara.persona(state)
+    ? ` <span class="persona-tag" title="${esc(Chara.persona(state).name)}">${Chara.persona(state).mark}<span class="vh">${esc(Chara.persona(state).name)}</span></span>` : "";
+  const QUESTIONS = [
+    { q: "旅先で、まずしたいことは？", a: [["nonbiri", "景色をゆっくりながめる"], ["tanken", "知らない道を歩いてみる"], ["gourmet", "名物を食べる"]] },
+    { q: "休みの日の過ごし方に近いのは？", a: [["nonbiri", "家やカフェでのんびり"], ["tanken", "行ったことのない場所へ出かける"], ["gourmet", "おいしいお店を探す"]] },
+    { q: "旅の写真に撮りたいのは？", a: [["nonbiri", "静かなお寺や庭"], ["tanken", "だれも知らない小道"], ["gourmet", "ご当地グルメ"]] }
+  ];
+
+  function openPersona() {
+    const answers = [];
+    const finish = key => {
+      state.persona = key; state.flags.personaAsked = true; Store.save();
+      closeSheet(); renderCurrent();
+      if (key) toast(`${Chara.NAME}は「${Chara.PERSONAS[key].name}」になりました`);
+    };
+    const skip = () => { state.flags.personaAsked = true; Store.save(); closeSheet(); renderCurrent(); };
+
+    function question(i) {
+      const Q = QUESTIONS[i];
+      $("#sheet-body").innerHTML = `
+        <p class="small">${Chara.NAME}の性格を決めます（${i + 1}／${QUESTIONS.length}）</p>
+        <h2 class="sheet-title">${esc(Q.q)}</h2>
+        <div class="choices">${Q.a.map(([k, label], n) => `<button class="btn ghost choice" data-n="${n}">${esc(label)}</button>`).join("")}</div>
+        <button class="btn ghost small skip" id="p-skip">スキップ（あとで設定から決められます）</button>`;
+      $("#sheet-body").querySelectorAll(".choice").forEach(b => b.addEventListener("click", () => {
+        answers.push(Q.a[+b.dataset.n][0]);
+        i + 1 < QUESTIONS.length ? question(i + 1) : result();
+      }));
+      $("#p-skip").addEventListener("click", skip);
+    }
+
+    // いちばん多く選んだ型をおすすめに（同じ数なら、1問目の答えを優先）
+    function result() {
+      const count = {};
+      answers.forEach(k => { count[k] = (count[k] || 0) + 1; });
+      const rec = Object.keys(Chara.PERSONAS).sort((a, b) => (count[b] || 0) - (count[a] || 0) || (b === answers[0]) - (a === answers[0]))[0];
+      $("#sheet-body").innerHTML = `
+        <h2 class="sheet-title">${Chara.NAME}におすすめの性格</h2>
+        <p class="small">ほかの性格も選べます。あとから設定で変えられます。</p>
+        <div class="personas">${Object.entries(Chara.PERSONAS).map(([k, p]) => `
+          <button class="persona-card ${k === rec ? "rec" : ""}" data-k="${k}">
+            ${k === rec ? '<span class="rec-tag">おすすめ</span>' : ""}
+            <span class="persona-name"><span class="persona-mark" aria-hidden="true">${p.mark}</span>${esc(p.name)}</span>
+            <span class="small">${esc(p.desc)}</span>
+            <span class="persona-say">「${esc(p.greet[0])}」</span>
+          </button>`).join("")}</div>
+        <button class="btn ghost small skip" id="p-skip">今は決めない</button>`;
+      $("#sheet-body").querySelectorAll(".persona-card").forEach(b => b.addEventListener("click", () => finish(b.dataset.k)));
+      $("#p-skip").addEventListener("click", skip);
+    }
+
+    question(0);
+    openSheet();
+    // ×や外側で閉じたときもスキップ扱い（ホームを開くたびに出ないように）
+    const closed = () => { if (!state.flags.personaAsked) { state.flags.personaAsked = true; Store.save(); } };
+    $("#sheet .sheet-close").addEventListener("click", closed, { once: true });
+    $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closed(); });
+  }
+  // 今の画面を描き直す（性格を変えたあとなど）
+  function renderCurrent() {
+    if (current === "home") renderHome();
+    if (current === "settings") renderSettings();
+    if (current === "camera") renderCamExtras();
   }
 
   // ---------- バックアップ ----------

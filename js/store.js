@@ -6,7 +6,7 @@ const Store = (() => {
   const DB_VER = 1;
   const OLD_KEY = "anaba-sanpo-demo";   // 0.1までのlocalStorageの保存先（引っ越し用）
   const DEF = {
-    exp: 0, photos: 0, costumes: [], wearing: null, lastShot: {}, camChara: null, lastFix: null, hashes: [], flags: {}, nightIdx: 0,
+    exp: 0, photos: 0, costumes: [], wearing: null, lastShot: {}, camChara: null, lastFix: null, hashes: [], flags: {}, nightIdx: 0, persona: null,
     settings: { fontScale: 1, logo: true, mapStyle: "pale", useGeo: null, features: { chara: true } }
   };
   let mem = null, db = null, timer = null;

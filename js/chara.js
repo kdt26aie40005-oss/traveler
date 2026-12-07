@@ -46,9 +46,45 @@ const Chara = (() => {
     </svg>`;
   }
 
+  // ---------- 性格（絵は使わず、プログラムと文章で作る） ----------
+  // likes：好きな場所（スポットの type、hidden＝穴場）。好きな場所で撮ると成長ボーナス
+  const PERSONAS = {
+    nonbiri: {
+      name: "のんびり型", mark: "🍵", likes: ["temple", "nature"],
+      desc: "静かな場所でゆっくり過ごすのが好き。お寺や自然の中で撮ると、よく育ちます。",
+      greet: ["今日はゆっくり歩こうね。", "空いているお寺で、ひと休みしたいな。", "急がなくて大丈夫。のんびり行こう。"],
+      shot: ["落ち着くね〜。", "いい景色。もう少しここにいたいな。", "静かでいい場所だね。"]
+    },
+    tanken: {
+      name: "たんけん型", mark: "🔍", likes: ["nature", "hidden"],
+      desc: "まだ知らない場所を見つけるのが好き。穴場や自然の中で撮ると、よく育ちます。",
+      greet: ["今日はどんな穴場が見つかるかな？", "知らない道、行ってみようよ！", "地図にない発見をしよう！"],
+      shot: ["新しい発見だ！", "ここ、穴場だね！", "次はどこへ行く？"]
+    },
+    gourmet: {
+      name: "グルメ型", mark: "🍡", likes: ["street"],
+      desc: "おいしいものが大好き。通りや商店街で撮ると、よく育ちます。",
+      greet: ["おなかすいたな〜。名物はなんだろう？", "食べ歩き、空いているうちに行こう！", "今日のおやつは何にする？"],
+      shot: ["いいにおいがする！", "おいしそう！", "次はあまいものがいいな。"]
+    }
+  };
+  const TYPE_NAMES = { shrine: "神社", temple: "お寺", street: "通り・商店街", nature: "自然" };
+  const persona = s => PERSONAS[s.persona] || null;
+  // そのスポットが、性格の好きな場所か（好きな理由の言葉を返す。好きでなければnull）
+  // typeOnly：場所の種類だけで判定（ホームの印・並び順用。穴場一覧で全部に印が付かないように）
+  function liked(s, spot, typeOnly = false) {
+    const p = persona(s);
+    if (!p || !spot) return null;
+    if (p.likes.includes(spot.type)) return TYPE_NAMES[spot.type];
+    if (!typeOnly && p.likes.includes("hidden") && !spot.famous) return "穴場";
+    return null;
+  }
+  // セリフは日付や回数で順番に変える（同じセリフが続かないように）
+  const pick = (arr, n) => arr[((n % arr.length) + arr.length) % arr.length];
+
   // 撮影1回ぶんの経験値を計算して反映する
   // v：Fair.judge の結果（grow・spot・band・lvl・similar・notes）
-  const BASE = 10, BONUS_HIDDEN = 10, BONUS_QUIET = 5;
+  const BASE = 10, BONUS_HIDDEN = 10, BONUS_QUIET = 5, BONUS_LIKE = 5;
   const TWILIGHT_RATE = 0.25;   // 朝夕はボーナスの1/4だけ（通常10・ボーナス20なら12〜13）
   function addShot(state, v) {
     const result = { gained: 0, reasons: [], newCostume: null, levelUp: false };
@@ -59,6 +95,8 @@ const Chara = (() => {
       result.reasons.push(`「${s.name}」で撮影 +${BASE}`);
       if (!s.famous) { bonus += BONUS_HIDDEN; result.reasons.push(`穴場で撮影 +${BONUS_HIDDEN}`); }
       if (v.lvl && v.lvl.key === "low") { bonus += BONUS_QUIET; result.reasons.push(`空いている時間 +${BONUS_QUIET}`); }
+      const like = liked(state, s);
+      if (like) { bonus += BONUS_LIKE; result.reasons.push(`${persona(state).name}の好きな場所（${like}） +${BONUS_LIKE}`); }
       let g = BASE + bonus;
       if (v.band.key === "twilight" && bonus) {
         g = BASE + Math.round(bonus * TWILIGHT_RATE);
@@ -76,11 +114,14 @@ const Chara = (() => {
         result.newCostume = COSTUMES.ajisai;
       }
     }
+    // 性格に合わせた一言（成長したときだけ）
+    const p = persona(state);
+    if (p && v.grow) result.line = pick(p.shot, state.photos);
     state.photos += 1;
     result.levelUp = lv(state) > before;
     Store.save();
     return result;
   }
 
-  return { NAME, EXP_PER_LV, COSTUMES, lv, stage, svg, addShot };
+  return { NAME, EXP_PER_LV, COSTUMES, PERSONAS, persona, liked, pick, lv, stage, svg, addShot };
 })();
