@@ -412,7 +412,7 @@
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
       </ul>
-      <p class="small">穴場さんぽ デモ版 0.1.1 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
+      <p class="small">穴場さんぽ デモ版 0.1.2 ／ 地域パック：${esc(R.name)}（${esc(R.version)}）</p>`;
     $("#tab-settings").querySelectorAll("[data-fs]").forEach(b => b.addEventListener("click", () => {
       st.fontScale = parseFloat(b.dataset.fs); Store.save(); applySettings(); renderSettings();
     }));
@@ -440,6 +440,12 @@
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
+    // 新しい版に切り替わったら、1回だけ自動で読み込み直す（初めて開いたときは何もしない）
+    let reloaded = false;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
   }
 
   applySettings();

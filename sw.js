@@ -1,5 +1,5 @@
 // 電波がなくても開けるようにするための仕組み（Service Worker）
-const VERSION = "v0.1.1";
+const VERSION = "v0.1.2";
 const APP = "app-" + VERSION;
 const TILES = "tiles";
 const FILES = [
@@ -10,7 +10,7 @@ const FILES = [
 ];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(APP).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", e => {
@@ -38,8 +38,10 @@ self.addEventListener("fetch", e => {
   }
 
   // アプリ本体：ネットを先に試し、だめなら保存した物を使う
+  // no-cache：ブラウザに残った古いファイル（最大10分）を使わず、毎回サーバーに新しい版がないか確かめる
+  const fresh = url.origin === location.origin ? { cache: "no-cache" } : {};
   e.respondWith(
-    fetch(e.request).then(res => {
+    fetch(e.request, fresh).then(res => {
       if (res.ok && (url.origin === location.origin || url.hostname === "unpkg.com")) {
         const copy = res.clone();
         caches.open(APP).then(c => c.put(e.request, copy));
