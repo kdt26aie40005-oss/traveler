@@ -47,9 +47,20 @@ js/crowd.js         混雑予想の計算
 js/chara.js         キャラの絵と成長、保存
 data/kamakura.js    地域パック（鎌倉・デモ用）
 sw.js               電波なしで動かす仕組み
+tools/osm_import.py OpenStreetMapからスポットを取り込んで地域パックに足す（開発者のPCで実行）
 manifest.webmanifest / icons/   ホーム画面に追加するための設定とアイコン
 ```
+
+## スポットの取り込み（OpenStreetMap）
+手で作ったスポット（有名所など）はそのまま残し、OpenStreetMapからお寺・神社（Wikipediaに記事のあるもの）・美術館・展望地・史跡などを足します。
+```
+python tools/osm_import.py data/packs/kamakura.json
+```
+- 取り込んだスポットには `"src": "osm"` が付き、実行するたびに作り直されます。
+- 営業時間が分からないものは目安の時間を入れ、`"hoursGuess": true`（画面では「未確認」）にします。この場合、閉まっている時間の成長の判定はしません。
+- 実行後、`data/packs/index.json` のスポット数・大きさ・日付を合わせて直します。
 
 ## 出典
 - 地図：[国土地理院 地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)
 - 地図ライブラリ：[Leaflet](https://leafletjs.com/)（BSD-2-Clause）
+- スポットの名前・位置：[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)（ODbL）

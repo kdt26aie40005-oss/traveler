@@ -132,7 +132,7 @@ const Fair = (() => {
 
     // 営業時間：分かるスポットは、閉まっている時間を優先して判定
     const h = now.getHours() + now.getMinutes() / 60;
-    if (spot.open && spot.open[1] < 24 && (h < spot.open[0] || h >= spot.open[1])) {
+    if (spot.open && !spot.hoursGuess && spot.open[1] < 24 && (h < spot.open[0] || h >= spot.open[1])) {
       v.notes.push(`「${spot.name}」は閉まっている時間のため、今回は成長しませんでした。`);
       return v;
     }

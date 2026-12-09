@@ -11,7 +11,9 @@ const Crowd = (() => {
     shrine: { peak: 11.5, width: 3.0 },
     temple: { peak: 12.5, width: 2.8 },
     street: { peak: 14.0, width: 3.0 },
-    nature: { peak: 11.0, width: 3.2 }
+    nature: { peak: 11.0, width: 3.2 },
+    museum: { peak: 13.5, width: 2.5 },
+    history: { peak: 12.0, width: 3.0 }
   };
   // 月ごとの観光客の多さ（1月〜12月）
   const MONTH = [1.1, 0.7, 0.9, 1.2, 1.2, 1.1, 0.9, 0.9, 0.8, 1.0, 1.2, 1.1];

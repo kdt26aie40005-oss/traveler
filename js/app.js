@@ -153,7 +153,7 @@
     $("#sheet-body").innerHTML = `
       <h2 class="sheet-title">${esc(s.name)} ${s.famous ? '<span class="tag">有名</span>' : '<span class="tag tag-hidden">穴場</span>'}</h2>
       <p>${esc(s.desc)}</p>
-      <p class="small">営業・参拝の目安：${fmtH(s.open[0])}〜${fmtH(s.open[1])}／${esc(origin.name)}から徒歩${walkMin(origin, s)}分
+      <p class="small">営業・参拝の目安：${fmtH(s.open[0])}〜${fmtH(s.open[1])}${s.hoursGuess ? "（未確認・公式の情報で確かめてください）" : ""}／${esc(origin.name)}から徒歩${walkMin(origin, s)}分
       ${s.facilities.length ? `<br>設備：${s.facilities.map(esc).join("・")}` : ""}</p>
 
       <h3>2週間の混雑予想 <small>日付を押すと時間帯別に表示</small></h3>
@@ -210,7 +210,7 @@
     pale: { url: "https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", label: "見やすい地図" },
     std:  { url: "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png",  label: "くわしい地図" }
   };
-  const TILE_ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>｜スポット：デモ用データ';
+  const TILE_ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>｜スポット：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
 
   function setTileStyle(key) {
     if (tileLayer) tileLayer.remove();
@@ -268,13 +268,13 @@
         html: `<div class="pin lv-${lvl.key} ${s.famous ? "famous" : ""}"><span>${s.famous ? "★" : "穴"}</span></div>`,
         iconSize: [PIN, PIN], iconAnchor: [PIN / 2, PIN / 2], popupAnchor: [0, -PIN / 2]
       });
-      const m = L.marker([s.lat, s.lng], { icon, title: s.name }).addTo(map);
+      const m = L.marker([s.lat, s.lng], { icon, title: s.name, zIndexOffset: s.famous ? 1000 : 0 }).addTo(map);   // 有名スポットを上に
       m.bindTooltip(esc(s.name), { permanent: true, direction: "bottom", offset: [0, PIN / 2], className: "pin-label" });
       m.bindPopup(`<b>${esc(s.name)}</b><br>${badge(lvl)}<br><button class="btn small" data-open="${s.id}">くわしく見る</button>`);
       m.on("popupopen", e => e.popup.getElement().querySelector("[data-open]").addEventListener("click", () => openSpot(s.id)));
       markers[s.id] = m;
     });
-    $("#map-legend").innerHTML = `${Math.floor(viewHour)}時台の予想：${badge(Crowd.LEVELS.low)} ${badge(Crowd.LEVELS.mid)} ${badge(Crowd.LEVELS.high)}　★有名　穴＝穴場`;
+    $("#map-legend").innerHTML = `${Math.floor(viewHour)}時台の予想：${badge(Crowd.LEVELS.low)} ${badge(Crowd.LEVELS.mid)} ${badge(Crowd.LEVELS.high)}　★有名　穴＝穴場（縮小すると点）`;
     setTimeout(() => {
       map.invalidateSize();
       if (focusSpot && markers[focusSpot]) { map.setView(markers[focusSpot].getLatLng(), 16); markers[focusSpot].openPopup(); focusSpot = null; }
@@ -899,7 +899,8 @@
       <ul class="small">
         <li>地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院 地理院タイル</a></li>
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
-        <li>スポット・混雑予想：デモ用の仮データ（製品版ではOpenStreetMap等の出典を表示）</li>
+        <li>スポットの名前・位置：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>（ODbL）</li>
+        <li>混雑予想・人気度：デモ用の仮データ</li>
         ${on("prep") ? `<li>${esc(Prep.credit)}（持ち物チェックリストで使用）</li>` : ""}
       </ul>
       <p class="small">穴場さんぽ デモ版 ${APP_VERSION} ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
@@ -1136,7 +1137,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.9.0";
+  const APP_VERSION = "0.10.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 

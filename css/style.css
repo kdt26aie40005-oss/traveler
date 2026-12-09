@@ -119,6 +119,10 @@ main { max-width: 640px; margin: 0 auto; }
 .map-btn { display: block; min-width: 44px; min-height: 44px; padding: .3rem .7rem; background: #fff; color: var(--green); border: 2px solid rgba(0,0,0,.2); border-radius: 8px; font: inherit; font-size: .85rem; font-weight: bold; cursor: pointer; background-clip: padding-box; }
 .pin.lv-low { background: var(--low); } .pin.lv-mid { background: #c99a00; } .pin.lv-high { background: var(--high); } .pin.lv-closed { background: var(--closed); }
 .pin.famous { border-radius: 8px; }
+/* 縮小しているときは、穴場の印を小さな点にする（スポットが多くても重なりにくく） */
+.pin { transition: transform .15s; }
+.hide-labels .pin:not(.famous) { transform: scale(.42); }
+.hide-labels .pin:not(.famous) span { visibility: hidden; }
 
 /* カメラ */
 .cam-wrap { position: relative; margin: 1rem -1rem 0; background: #222; aspect-ratio: 3 / 4; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
