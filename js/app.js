@@ -1211,7 +1211,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.13.0";
+  const APP_VERSION = "0.13.1";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 

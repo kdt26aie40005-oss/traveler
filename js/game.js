@@ -8,6 +8,8 @@ const Game = (() => {
   const START_SPEED = 0.22;    // 落ちる速さ（画面の高さ／秒）
   const SPEED_UP = 0.006;      // 1点ごとに速くなる量
   const MAX_SPEED = 0.6;
+  const HURT_S = 1.0;          // ダメージの演出の長さ（秒）
+  const OVER_S = 1.0;          // 最後のハートが割れてから結果を出すまで（秒）
   // 落ちてくる物（w：出やすさ）
   const ITEMS = [
     { e: "🍃", pt: 1, w: 5 },
@@ -56,6 +58,7 @@ const Game = (() => {
   }
 
   const pick = a => a[Math.floor(Math.random() * a.length)];
+  const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fav = () => FAVORITE[state.persona];
 
   function showTitle(result) {
@@ -90,7 +93,7 @@ const Game = (() => {
     cv = el.querySelector("canvas");
     ctx = cv.getContext("2d");
     resize();
-    st = { x: 0.5, score: 0, lives: LIVES, items: [], spawn: 0, hurt: 0, paused: false, pops: [] };
+    st = { x: 0.5, score: 0, lives: LIVES, items: [], spawn: 0, hurt: 0, paused: false, pops: [], over: 0 };
     const move = e => {
       const r = cv.getBoundingClientRect();
       st.x = Math.min(1 - W_CHARA / 2, Math.max(W_CHARA / 2, (e.clientX - r.left) / r.width));
@@ -135,11 +138,20 @@ const Game = (() => {
     return list.find(x => (r -= x.w) < 0) || list[0];
   }
 
-  function updateBar() {
+  function updateBar(broke = false) {
     el.querySelector("#game-pt").textContent = `${st.score}点`;
     const life = el.querySelector("#game-life");
-    life.textContent = "❤".repeat(st.lives) + "♡".repeat(LIVES - st.lives);
+    life.innerHTML = Array.from({ length: LIVES }, (_, i) =>
+      i < st.lives ? `<span class="heart">❤</span>`
+      : i === st.lives && broke ? `<span class="heart broken" aria-hidden="true">💔</span>`
+      : `<span class="heart empty">♡</span>`).join("");
     life.setAttribute("aria-label", `のこり${st.lives}`);
+    if (broke) {
+      // 割れる動きが終わったら、からっぽのハートにする
+      const b = life.querySelector(".broken");
+      setTimeout(() => { if (b.isConnected) { b.className = "heart empty"; b.textContent = "♡"; } }, 700);
+      el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit");   // 画面の赤い光（続けて当たっても毎回光る）
+    }
   }
 
   function loop(now) {
@@ -150,7 +162,7 @@ const Game = (() => {
     const speed = Math.min(MAX_SPEED, START_SPEED + st.score * SPEED_UP);
     // 新しい物を落とす（速くなるほど間隔も短く）
     st.spawn -= dt;
-    if (st.spawn <= 0) {
+    if (st.spawn <= 0 && !st.over) {
       st.items.push({ ...choose(), x: 0.08 + Math.random() * 0.84, y: -0.05, rot: Math.random() * 6 });
       st.spawn = Math.max(0.45, 1.1 - st.score * 0.012);
     }
@@ -160,16 +172,18 @@ const Game = (() => {
       it.y += speed * dt * (it.bad ? 0.85 : 1);
       const ix = it.x * W, iy = it.y * H;
       // 相棒の頭〜体のあたりに入ったら受け止めた
-      if (!it.done && Math.abs(ix - cx) < cw * 0.45 && iy > cy - ch * 0.4 && iy < cy + ch * 0.2) {
+      if (!it.done && !st.over && Math.abs(ix - cx) < cw * 0.45 && iy > cy - ch * 0.4 && iy < cy + ch * 0.2) {
         it.done = true;
         if (it.bad) {
-          st.lives--; st.hurt = 0.8;
-          navigator.vibrate?.(60);
+          st.lives--; st.hurt = HURT_S;
+          st.pops.push({ x: cx, y: cy - ch * 0.6, t: 1.0, text: "−1", bad: true });
+          navigator.vibrate?.(120);
+          if (st.lives <= 0) st.over = OVER_S;
         } else {
           st.score += it.pt;
           st.pops.push({ x: ix, y: iy, t: 0.7, text: `+${it.pt}` });
         }
-        updateBar();
+        updateBar(it.bad);
       }
     }
     st.items = st.items.filter(it => !it.done && it.y < 1.1);
@@ -177,20 +191,31 @@ const Game = (() => {
     st.pops.forEach(p => { p.t -= dt; p.y -= 40 * dt * (window.devicePixelRatio || 1); });
     st.pops = st.pops.filter(p => p.t > 0);
 
-    // 描く
+    // 描く（ダメージを受けた直後は、画面を少しゆらす）
     ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    const shake = st.hurt > HURT_S - 0.35 && !reduceMotion() ? W * 0.012 : 0;
+    if (shake) ctx.translate((Math.random() - 0.5) * 2 * shake, (Math.random() - 0.5) * 2 * shake);
     const size = W * 0.1;
     ctx.font = `${size}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const it of st.items) ctx.fillText(it.e, it.x * W, it.y * H);
     const img = st.hurt > 0 ? imgs.tired : imgs.happy;
+    // ダメージ中は点滅
+    ctx.globalAlpha = st.hurt > 0 && Math.floor(st.hurt * 10) % 2 ? 0.35 : 1;
     if (img.complete) ctx.drawImage(img, cx - cw / 2, cy - ch / 2, cw, ch);
-    ctx.font = `bold ${size * 0.5}px system-ui, sans-serif`;
-    ctx.fillStyle = "#2f6f4f";
-    for (const p of st.pops) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillText(p.text, p.x, p.y); }
     ctx.globalAlpha = 1;
+    for (const p of st.pops) {
+      ctx.globalAlpha = Math.min(1, p.t * 2);
+      ctx.font = `bold ${size * (p.bad ? 0.9 : 0.5)}px system-ui, sans-serif`;
+      if (p.bad) { ctx.lineWidth = size * 0.12; ctx.strokeStyle = "#fff"; ctx.strokeText(p.text, p.x, p.y); }
+      ctx.fillStyle = p.bad ? "#d9485f" : "#2f6f4f";
+      ctx.fillText(p.text, p.x, p.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
 
-    if (st.lives <= 0) return end();
+    if (st.over && (st.over -= dt) <= 0) return end();
     raf = requestAnimationFrame(loop);
   }
 
