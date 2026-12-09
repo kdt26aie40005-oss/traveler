@@ -14,6 +14,14 @@ private-data/（地域名）/observations.csv
 
 ## 2. CSVの形（Excelで作って「CSV UTF-8」で保存）
 
+> **⚠ Excelでふつうの「CSV」として保存すると、日本語（天気など）が「?」に化けます。**
+> 「CSV UTF-8（コンマ区切り）」で保存するか、**Excelのファイル（.xlsx）のまま**置いてください。
+> .xlsx は次のようにしてCSVに直せます（日付も「2026-11-03 14:00」の形にそろいます）。
+>
+> ```
+> python tools/xlsx_to_csv.py private-data/kobe/観測.xlsx private-data/kobe/観測.utf8.csv
+> ```
+
 1行目は見出しにして、次の列を作ります。使わない列は空欄でかまいません。
 
 | 列の名前 | 必須 | 書き方 | 例 |
