@@ -95,6 +95,21 @@ const Prep = (() => {
           date: d, rain: j.daily.precipitation_probability_max[i],
           max: j.daily.temperature_2m_max[i], min: j.daily.temperature_2m_min[i]
         }));
+      },
+      // 1日分の時間ごとの予報（混雑予測で使う）
+      async hourly(lat, lng, day) {
+        const q = new URLSearchParams({
+          latitude: lat, longitude: lng, timezone: "Asia/Tokyo",
+          hourly: "precipitation_probability,temperature_2m", start_date: day, end_date: day
+        });
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`);
+        if (!r.ok) throw new Error("天気予報を取得できませんでした");
+        const j = await r.json();
+        const out = {};
+        j.hourly.time.forEach((t, i) => {
+          out[+t.slice(11, 13)] = { prob: j.hourly.precipitation_probability[i], temp: j.hourly.temperature_2m[i] };
+        });
+        return out;
       }
     }
   };
@@ -117,5 +132,13 @@ const Prep = (() => {
     return { daily, ...flags, fetchedAt: Date.now(), start, days, credit: provider.credit };
   }
 
-  return { AGES, CATS, SEASONS, season, build, keys, weather, get credit() { return provider.credit; } };
+  // 時間ごとの天気予報：{ 時: { rain（降水確率50%以上か）, prob, temp } }。位置は約10km単位に丸める
+  const RAIN_PROB = 50;
+  async function hourly(lat, lng, day) {
+    const h = await provider.hourly(rough(lat), rough(lng), day);
+    Object.values(h).forEach(x => { x.rain = x.prob != null ? x.prob >= RAIN_PROB : null; });
+    return h;
+  }
+
+  return { AGES, CATS, SEASONS, season, build, keys, weather, hourly, get credit() { return provider.credit; } };
 })();

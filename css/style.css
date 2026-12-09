@@ -80,6 +80,23 @@ main { max-width: 640px; margin: 0 auto; }
 .small-buddy { margin: .6rem 0; }
 #play-game { margin-top: .6rem; width: 100%; }
 
+/* 混雑予測（試作） */
+.pred { --low-c: var(--low); --mid-c: #b38900; --high-c: var(--high); }
+.pred-warn { background: #fff8e1; border: 1px solid #f0d98a; border-radius: 8px; padding: .4rem .7rem; font-size: .85rem; margin: 0 0 .5rem; }
+.pred select { font-size: 1rem; padding: .2rem .4rem; border-radius: 6px; margin-left: .3rem; }
+.pred-now { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; border-radius: 10px; padding: .6rem .8rem; margin: .6rem 0 .3rem; }
+.pred-now b { font-size: 1.1rem; }
+.pred-now.lv-low { background: var(--low-bg); color: var(--low); }
+.pred-now.lv-mid { background: var(--mid-bg); color: var(--mid); }
+.pred-now.lv-high { background: var(--high-bg); color: var(--high); }
+.pred-why { margin: .3rem 0; padding-left: 1.2rem; font-size: .9rem; }
+.pred-hours { list-style: none; padding: 0; margin: .6rem 0; }
+.pred-hours li { display: grid; grid-template-columns: 2.8rem 1fr 7rem; align-items: center; gap: .4rem; font-size: .82rem; margin: .15rem 0; border-radius: 6px; }
+.pred-hours li.cur { background: #f0f0ea; font-weight: bold; }
+.pred-hours .bar-wrap { background: #eee; border-radius: 4px; height: 12px; overflow: hidden; }
+.pbar { display: block; height: 100%; border-radius: 4px; }
+.pbar.lv-low { background: var(--low-c); } .pbar.lv-mid { background: var(--mid-c); } .pbar.lv-high { background: var(--high-c); }
+
 /* 待ち時間ゲーム */
 .game { position: fixed; inset: 0; z-index: 2000; background: linear-gradient(#dff1e5, #f7f8f5); display: flex; flex-direction: column;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); touch-action: none; user-select: none; -webkit-user-select: none; }

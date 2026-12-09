@@ -13,6 +13,7 @@
     { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
     { key: "gacha", name: "さんぽガチャ", note: "自分では選ばない場所を、ガチャで1つ提案。OFFにするとホームのガチャが消えます" },
     { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
+    { key: "predict", name: "混雑予測（試作）", note: "学習したデータと、時間帯・曜日・季節・天気予報から、スポットの詳細に混み具合の予測を出す。後の版で使う予定の試作です", devOnly: true },
     { key: "game", name: "待ち時間ゲーム", note: "相棒と遊べる「おやつキャッチ」。キャラと撮影がONのときだけ使えます。経験値は増えません", devOnly: true },
     { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
   ].filter(f => !(RELEASE && f.devOnly));
@@ -173,6 +174,8 @@
         <ul class="trend">${trend.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
         <p class="small">一般的な傾向で、確実ではありません。お祭りやイベントの日は、ふだんより混むことがあります。正確な今の混雑は、Googleマップで確かめてください。</p>` : ""}
 
+      ${on("predict") ? `<section class="pred" id="pred"></section>` : ""}
+
       ${alts.length ? `<h3>歩いて行ける穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
         <span class="name">${esc(a.s.name)}${likeMark(a.s)}</span><span class="walk">徒歩${a.min}分</span></button></li>`).join("")}</ul>` : ""}
 
@@ -188,6 +191,46 @@
     $("#show-on-map").addEventListener("click", () => { closeSheet(); showTab("map"); focusSpot = s.id; renderMap(); });
     $("#report").addEventListener("click", () => openReport(s));
     $("#checkin")?.addEventListener("click", () => checkin(s));
+    if (on("predict")) renderPredict(s, 0);
+  }
+
+  // ---------- 混雑予測（試作・公開時は隠す） ----------
+  const PRED_DAYS = 7;   // 何日先まで選べるか（天気予報がある範囲）
+  async function renderPredict(s, dayIdx) {
+    const el = $("#pred");
+    if (!el) return;
+    const model = R.model;
+    if (!model) {
+      el.innerHTML = `<h3>混雑予測（試作）</h3><p class="small">この地域には、学習した混雑データがまだありません。</p>`;
+      return;
+    }
+    const date = today(); date.setDate(date.getDate() + dayIdx);
+    el.innerHTML = `<h3>混雑予測（試作）</h3><p class="small">天気予報を確かめています…</p>`;
+    const wx = navigator.onLine ? await Predict.weather(R, date) : null;
+    if (!el.isConnected) return;   // 待っている間に別の画面に移ったとき
+    const h = Math.floor(viewHour);
+    const now = Predict.estimate(model, s, date, viewHour, wx?.[h] || {});
+    const hrs = Predict.hourly(model, s, date, wx || {});
+    const days = Array.from({ length: PRED_DAYS }, (_, i) => { const d = today(); d.setDate(d.getDate() + i); return d; });
+    const md = d => `${d.getMonth() + 1}/${d.getDate()}（${"日月火水木金土"[d.getDay()]}）`;
+    const ev = model.eval;
+    el.innerHTML = `<h3>混雑予測（試作）</h3>
+      ${model.sample ? `<p class="pred-warn" role="note">⚠ 見本（作り物）のデータで学習した試作です。実際の混雑とは関係ありません。</p>` : ""}
+      <label class="small">日付 <select id="pred-day">${days.map((d, i) => `<option value="${i}" ${i === dayIdx ? "selected" : ""}>${md(d)}</option>`).join("")}</select></label>
+      ${now ? `<div class="pred-now lv-${now.level.key}">
+          <span>${md(date)} ${h}時台</span>
+          <b><span aria-hidden="true">${now.level.marks}</span> ${now.level.label}</b></div>
+        ${now.reasons.length ? `<ul class="pred-why">${now.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+        <p class="small">${esc(now.confText)}</p>`
+      : `<p class="small">${h}時台の予測はありません（学習した時間帯の外、または閉まっている時間です）。</p>`}
+      ${hrs.length ? `<ul class="pred-hours">${hrs.map(x => `<li${x.hour === h ? ' class="cur"' : ""}><span class="h">${x.hour}時</span>
+          <span class="bar-wrap"><span class="pbar lv-${x.level.key}" style="width:${Math.round(8 + x.y * 92)}%"></span></span>
+          <span class="hl"><span aria-hidden="true">${x.level.marks}</span> ${x.level.label}</span></li>`).join("")}</ul>` : ""}
+      <p class="small">${wx ? `天気予報（${esc(Prep.credit.replace("天気予報：", ""))}）：${wx[h] ? `${h}時台 降水確率${wx[h].prob ?? "－"}%・${Math.round(wx[h].temp)}℃` : "あり"}`
+        : "天気予報を取得できなかったため、天気の影響は入れていません（電波がない場合など）。"}<br>
+        学習データ：${esc(model.dataFrom)}〜${esc(model.dataTo)}の${model.rows}件${ev ? `／当たり具合のテストで3段階が${Math.round(ev.acc * 100)}%一致` : ""}<br>
+        予測は確実ではありません。お祭りやイベントの日は外れます。</p>`;
+    $("#pred-day").addEventListener("change", e => renderPredict(s, +e.target.value));
   }
   const fmtH = h => h >= 24 ? "終日" : `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
 
@@ -1211,7 +1254,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.13.1";
+  const APP_VERSION = "0.14.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
