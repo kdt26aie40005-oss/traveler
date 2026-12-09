@@ -4,6 +4,7 @@
 #   python tools/train_crowd.py data/packs/kamakura.json private-data/kamakura/observations.csv
 #   python tools/train_crowd.py data/packs/kamakura.json 観測.csv --weather 天気.csv
 #   python tools/train_crowd.py data/packs/kamakura.json 見本.csv --sample   … 見本（作り物）のデータで試すとき
+#   python tools/train_crowd.py data/packs/kobe.json 観測.csv アンケート.csv   … 複数のデータをまとめて学習するとき
 #
 """データの形は docs/crowd-data.md を見てください。"""
 #
@@ -258,17 +259,24 @@ def export(m, rows, p95, pack, sample, ev):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) < 2:
-        print("使い方：python tools/train_crowd.py 地域パック.json 観測データ.csv [--weather 天気.csv] [--sample]")
-        sys.exit(1)
-    pack_path, obs_path = args[0], args[1]
     weather_path = sys.argv[sys.argv.index("--weather") + 1] if "--weather" in sys.argv else None
     sample = "--sample" in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith("--") and a != weather_path]
+    if len(args) < 2:
+        print("使い方：python tools/train_crowd.py 地域パック.json 観測データ.csv [観測データ2.csv …] [--weather 天気.csv] [--sample]")
+        sys.exit(1)
+    # 観測データは複数渡せる（例：観測データ＋混雑アンケートの回答 tools/survey_to_csv.py の出力）
+    pack_path, obs_paths = args[0], args[1:]
     with open(pack_path, encoding="utf-8") as f:
         pack = json.load(f)
 
-    rows, skipped, unknown = load(pack, obs_path, weather_path)
+    rows, skipped, unknown = [], defaultdict(int), defaultdict(int)
+    for obs_path in obs_paths:
+        r, sk, un = load(pack, obs_path, weather_path)
+        print(f"  {obs_path}：{len(r)}行")
+        rows += r
+        for k, v in sk.items(): skipped[k] += v
+        for k, v in un.items(): unknown[k] += v
     print(f"読み込んだ行：{len(rows)}行")
     for k, v in skipped.items():
         print(f"  外した行：{k} {v}行")

@@ -1,3 +1,4 @@
 
 # 混雑の元データ（お店から借りたデータなど）はGitHubに上げない
 private-data/
+__pycache__/

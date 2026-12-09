@@ -23,8 +23,8 @@ def col_index(ref):
     return n - 1
 
 
-def main():
-    src, dst = sys.argv[1], sys.argv[2]
+def read_xlsx(src, date_cols=("datetime",)):
+    """1枚目のシートを読み、(見出し, 行の一覧) を返す。date_cols の列にあるExcelの日付は「2026-11-03 14:00」の形にする"""
     z = zipfile.ZipFile(src)
     shared = []
     if "xl/sharedStrings.xml" in z.namelist():
@@ -47,18 +47,25 @@ def main():
             rows.append([vals.get(i, "") for i in range(max(vals) + 1)])
     head = rows[0]
     width = len(head)
-    dt_col = head.index("datetime") if "datetime" in head else None
+    dcols = [i for i, h in enumerate(head) if h in date_cols]
     out = []
     for r in rows[1:]:
         r = (r + [""] * width)[:width]
-        if dt_col is not None and re.fullmatch(r"\d+(\.\d+)?", r[dt_col] or ""):
-            # Excelの日付は「1899年12月30日からの日数」で入っているので、日時の文字に直す
-            d = EXCEL_EPOCH + timedelta(days=float(r[dt_col]))
-            d = (d + timedelta(seconds=30)).replace(second=0, microsecond=0)
-            r[dt_col] = d.strftime("%Y-%m-%d %H:%M")
+        for dc in dcols:
+            if re.fullmatch(r"\d+(\.\d+)?", r[dc] or ""):
+                # Excelの日付は「1899年12月30日からの日数」で入っているので、日時の文字に直す
+                d = EXCEL_EPOCH + timedelta(days=float(r[dc]))
+                d = (d + timedelta(seconds=30)).replace(second=0, microsecond=0)
+                r[dc] = d.strftime("%Y-%m-%d %H:%M")
         # 数字の「9.9000000000000004」のような誤差を整える（小数6けたで丸める）
         r = [("%.6f" % float(x)).rstrip("0").rstrip(".") if re.fullmatch(r"-?\d+\.\d+(E-?\d+)?", x or "") else x for x in r]
         out.append(r)
+    return head, out
+
+
+def main():
+    src, dst = sys.argv[1], sys.argv[2]
+    head, out = read_xlsx(src)
     with open(dst, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(head)

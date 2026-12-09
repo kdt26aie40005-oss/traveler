@@ -80,6 +80,11 @@ main { max-width: 640px; margin: 0 auto; }
 .small-buddy { margin: .6rem 0; }
 #play-game { margin-top: .6rem; width: 100%; }
 
+/* 混雑アンケート */
+.survey-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.2rem, 1fr)); gap: .4rem; }
+.survey-btn { display: flex; flex-direction: column; align-items: center; gap: .1rem; min-height: 56px; padding: .3rem .4rem; font-size: .9rem; }
+.sv-n { font-size: .6rem; letter-spacing: -.05em; color: var(--green); }
+
 /* 混雑予測（試作） */
 .pred { --low-c: var(--low); --mid-c: #b38900; --high-c: var(--high); }
 .pred-warn { background: #fff8e1; border: 1px solid #f0d98a; border-radius: 8px; padding: .4rem .7rem; font-size: .85rem; margin: 0 0 .5rem; }

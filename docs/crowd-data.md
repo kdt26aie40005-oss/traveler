@@ -79,7 +79,31 @@ python tools/make_sample_data.py data/packs/kamakura.json private-data/kamakura/
 python tools/train_crowd.py data/packs/kamakura.json private-data/kamakura/sample_observations.csv --sample
 ```
 
-## 5. しくみ（足し算のモデル）
+## 5. 混雑アンケートの回答を学習に使う
+
+アプリのスポットの詳細には「いまの混み具合を教えてください」（5段階）があります。
+回答は、送信をONにした人の分だけGoogleフォームに届きます（現在地・名前は送りません。近くにいるときだけ答えられます）。
+
+### フォームの準備（最初に1回だけ）
+1. 開発者のGoogleアカウントでGoogleフォームを作り、次の名前で「記述式」の質問を8つ作る：
+   `region`・`spot`・`datetime`・`level`・`weather`・`temp`・`pred`・`version`
+2. 「回答」タブで、スプレッドシートにつなぐ
+3. 「事前入力したURLを取得」で、各質問の `entry.数字` を調べる
+4. `js/survey.js` の `FORM` に、フォームのURLと entry 番号を書き込む
+
+### 回答を学習する
+1. 回答のスプレッドシートを「ファイル → ダウンロード → Microsoft Excel（.xlsx）」で保存し、`private-data/` に置く
+2. 地域ごとに学習用のCSVに直す（二重送信・ほかの地域の回答は外し、**その時のアプリの予測がどれくらい当たっていたか**も表示）
+   ```
+   python tools/survey_to_csv.py private-data/survey.xlsx kobe-sannomiya private-data/kobe/survey_observations.csv
+   ```
+3. ほかの観測データと一緒に学習する（CSVはいくつでも並べられる）
+   ```
+   python tools/train_crowd.py data/packs/kobe.json private-data/kobe/観測.csv private-data/kobe/survey_observations.csv
+   ```
+4. `data/packs/index.json` の version を変えて push する → 予測が新しくなる → また回答が集まる、をくり返して精度を上げる
+
+## 6. しくみ（足し算のモデル）
 
 ```
 混み具合（0〜1）＝ スポットのふだんの混み具合

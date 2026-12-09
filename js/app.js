@@ -13,6 +13,7 @@
     { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
     { key: "gacha", name: "さんぽガチャ", note: "自分では選ばない場所を、ガチャで1つ提案。OFFにするとホームのガチャが消えます" },
     { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
+    { key: "survey", name: "混雑アンケート", note: "スポットの近くで「いまの混み具合」を教えてもらい、混雑予測をよくするために使います。送るかどうかは選べます" },
     { key: "predict", name: "混雑予測（試作）", note: "学習したデータと、時間帯・曜日・季節・天気予報から、スポットの詳細に混み具合の予測を出す。後の版で使う予定の試作です", devOnly: true },
     { key: "game", name: "待ち時間ゲーム", note: "相棒と遊べる「おやつキャッチ」。キャラと撮影がONのときだけ使えます。経験値は増えません", devOnly: true },
     { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
@@ -174,6 +175,7 @@
         <ul class="trend">${trend.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
         <p class="small">一般的な傾向で、確実ではありません。お祭りやイベントの日は、ふだんより混むことがあります。正確な今の混雑は、Googleマップで確かめてください。</p>` : ""}
 
+      ${on("survey") ? `<section class="survey" id="survey"></section>` : ""}
       ${on("predict") ? `<section class="pred" id="pred"></section>` : ""}
 
       ${alts.length ? `<h3>歩いて行ける穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
@@ -192,6 +194,70 @@
     $("#report").addEventListener("click", () => openReport(s));
     $("#checkin")?.addEventListener("click", () => checkin(s));
     if (on("predict")) renderPredict(s, 0);
+    if (on("survey")) renderSurvey(s);
+  }
+
+  // ---------- 混雑アンケート ----------
+  function renderSurvey(s, done) {
+    const el = $("#survey");
+    if (!el) return;
+    const wait = Survey.waitMin(state, s.id);
+    if (done) {
+      el.innerHTML = `<h3>いまの混み具合</h3>
+        ${on("chara") ? `<div class="buddy small-buddy"><div class="buddy-pic">${Chara.svg(state)}</div>
+          <span class="buddy-say">「${esc(Survey.thanks(Survey.data(state).list.length))}」</span></div>` : `<p>ありがとうございました。</p>`}
+        <p class="small">${esc(done)}</p>`;
+      return;
+    }
+    el.innerHTML = `<h3>いまの混み具合を教えてください</h3>
+      ${wait ? `<p class="small">このスポットには少し前に答えてもらいました。あと${wait}分ほどたつと、また答えられます。</p>`
+      : `<p class="small">近くにいるときだけ答えられます。答えは、混雑予測をよくするために使います。</p>
+        <div class="survey-btns">${Survey.LEVELS.map(l => `<button class="btn ghost survey-btn" data-lv="${l.v}"><span class="sv-n" aria-hidden="true">${"●".repeat(l.v)}${"○".repeat(5 - l.v)}</span>${esc(l.label)}</button>`).join("")}</div>`}`;
+    el.querySelectorAll("[data-lv]").forEach(b => b.addEventListener("click", () => answerSurvey(s, +b.dataset.lv)));
+  }
+
+  // 初めて答えるときだけ、送るかどうかを聞く（答えは設定から変えられる）
+  function askSurveySend(s, level) {
+    $("#survey").innerHTML = `<h3>回答を送ってもいいですか？</h3>
+      <p>送ってもらった回答は、みんなの混雑予測をよくするために使います。</p>
+      <ul class="small">
+        <li>送るのは：地域・スポット・日時・混み具合・天気予報・アプリの予測・アプリの版</li>
+        <li><b>現在地・名前など、あなたを特定する情報は送りません。</b>近くにいるかの確認は、スマホの中だけで行います。</li>
+        <li>送らない場合も、回答はスマホの中に記録されます。設定からいつでも変えられます。</li>
+      </ul>
+      <div class="actions">
+        <button class="btn" id="sv-yes">送って協力する</button>
+        <button class="btn ghost" id="sv-no">送らずにスマホにだけ保存</button>
+      </div>`;
+    const go = send => { Survey.data(state).send = send; Store.save(); answerSurvey(s, level); };
+    $("#sv-yes").addEventListener("click", () => go(true));
+    $("#sv-no").addEventListener("click", () => go(false));
+  }
+
+  async function answerSurvey(s, level) {
+    if (Survey.waitMin(state, s.id)) return renderSurvey(s);
+    if (Survey.data(state).send === null) return askSurveySend(s, level);
+    const fix = await nearSpot(s, "回答");
+    if (!fix) return renderSurvey(s);   // 答えられなかったときは、ボタンの画面に戻す
+    const now = new Date();
+    const h = now.getHours();
+    const wx = navigator.onLine ? await Predict.weather(R, now) : null;
+    const w = wx?.[h];
+    const p = R.model ? Predict.estimate(R.model, s, now, h + 0.5, w || {}) : null;
+    Survey.record(state, {
+      region: R.id, spot: s.id, t: now.getTime(), level,
+      weather: w?.rain ? "雨" : "", temp: w?.temp != null ? Math.round(w.temp * 10) / 10 : "",
+      pred: p ? p.level.key : "", version: APP_VERSION
+    });
+    Store.save();
+    const sv = Survey.data(state);
+    let msg = "スマホにだけ保存しました（送信はOFFです。設定から変えられます）。";
+    if (sv.send) {
+      if (!Survey.configured()) msg = "デモ版のため、送信先が未設定です（スマホにだけ保存しました）。";
+      else msg = (await Survey.flush(state)) ? "送信しました。" : "電波が戻ったら、まとめて送ります。";
+      Store.save();
+    }
+    renderSurvey(s, msg);
   }
 
   // ---------- 混雑予測（試作・公開時は隠す） ----------
@@ -755,13 +821,20 @@
   }
 
   // ---------- チェックイン（写真を撮らずに「ここに来た」を記録） ----------
-  async function checkin(spot) {
+  // そのスポットの近くにいるか（チェックイン・混雑アンケートで使う）。いれば位置、いなければ null（理由を表示）
+  async function nearSpot(spot, what) {
     const fix = await getFix();
-    if (fix.error === "denied") return toast("チェックインには位置情報が必要です。設定の「撮影するときに位置情報を使う」をONにしてください");
-    if (fix.error) return toast("現在地をうまく取れませんでした。少し待ってから、もう一度お試しください");
-    if (fix.acc > 100) return toast(`現在地の誤差が大きいため（約${Math.round(fix.acc)}m）、チェックインできませんでした。空が見える場所でお試しください`);
+    if (fix.error === "denied") { toast(`${what}には位置情報が必要です。設定の「撮影するときに位置情報を使う」をONにしてください`); return null; }
+    if (fix.error) { toast("現在地をうまく取れませんでした。少し待ってから、もう一度お試しください"); return null; }
+    if (fix.acc > 100) { toast(`現在地の誤差が大きいため（約${Math.round(fix.acc)}m）、${what}できませんでした。空が見える場所でお試しください`); return null; }
     const d = Trips.distM(fix, spot), r = spot.r || 150;
-    if (d > r) return toast(`「${spot.name}」から約${Math.round(d)}m離れています。近くまで行ってから押してください`);
+    if (d > r) { toast(`「${spot.name}」から約${Math.round(d)}m離れています。近くまで行ってから押してください`); return null; }
+    return fix;
+  }
+
+  async function checkin(spot) {
+    const fix = await nearSpot(spot, "チェックイン");
+    if (!fix) return;
     const trip = await Trips.addPoint(R, { lat: fix.lat, lng: fix.lng, t: await pointTime(fix), kind: "checkin", spotId: spot.id });
     const bonus = on("gacha") && on("chara") ? Gacha.bonus(state, spot.id) : 0;
     if (bonus) Store.save();
@@ -989,8 +1062,16 @@
       <p class="small">iPhone：Safariの共有ボタン →「ホーム画面に追加」。Android：Chromeのメニュー →「ホーム画面に追加」。<br>
       追加すると、電波がなくても開けるようになり、保存したデータも消えにくくなります。</p>
 
+      ${on("survey") ? `<h3>混雑アンケート</h3>
+      <label class="switch"><input type="checkbox" id="s-survey-send" ${Survey.data(state).send ? "checked" : ""}> 回答を送って、混雑予測づくりに協力する</label>
+      <p class="small">送るのは、地域・スポット・日時・混み具合・天気予報・アプリの予測・アプリの版だけです。現在地や名前は送りません。
+        ${Survey.configured() ? "" : "<br>デモ版のため、送信先が未設定です（送信されません）。"}<br>
+        これまでの回答：${Survey.data(state).list.length}件${Survey.data(state).queue.length ? `（送信待ち：${Survey.data(state).queue.length}件）` : ""}</p>
+      ${Survey.data(state).list.length ? `<button class="btn ghost small" id="s-survey-clear">回答の記録を消す</button>
+      <p class="small" id="s-survey-note" hidden>スマホの中の回答の記録と送信待ちが消えます（送信済みの回答は消えません）。消す場合は、もう一度押してください。</p>` : ""}` : ""}
+
       <h3>データ</h3>
-      <p class="small">データは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みを除く）。</p>
+      <p class="small">データは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みと、混雑アンケートの送信をONにしたときの回答を除く）。</p>
       <p class="small" id="s-protect">${Store.available ? "" : "⚠ この環境では保存ができないため、画面を閉じるとデータが消えます（プライベートブラウズなど）。"}</p>
 
       <h4>バックアップ</h4>
@@ -1030,6 +1111,16 @@
       st.features[c.dataset.feature] = c.checked; Store.save(); applySettings();
     }));
     $("#s-geo").addEventListener("change", e => { st.useGeo = e.target.checked; Store.save(); });
+    $("#s-survey-send")?.addEventListener("change", async e => {
+      Survey.data(state).send = e.target.checked;
+      if (!e.target.checked) Survey.data(state).queue = [];   // OFFにしたら、まだ送っていない分も送らない
+      Store.save(); renderSettings();
+    });
+    $("#s-survey-clear")?.addEventListener("click", e => {
+      const note = $("#s-survey-note");
+      if (note.hidden) { note.hidden = false; return; }
+      Survey.clear(state); Store.save(); toast("回答の記録を消しました"); renderSettings();
+    });
     $("#s-persona")?.addEventListener("click", openPersona);
     $("#s-report").addEventListener("click", () => openReport(null));
     $("#s-guide").addEventListener("click", async () => { await runGuide(); location.reload(); });
@@ -1255,7 +1346,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.15.0";
+  const APP_VERSION = "0.16.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -1366,6 +1457,7 @@
   }
   function updateOnline() { $("#offline").hidden = navigator.onLine; }
   window.addEventListener("online", updateOnline);
+  window.addEventListener("online", async () => { if (await Survey.flush(state)) Store.save(); });
   window.addEventListener("offline", updateOnline);
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
@@ -1381,6 +1473,7 @@
   applySettings();
   updateOnline();
   if (!state.flags.guided) await runGuide();
+  Survey.flush(state).then(n => { if (n) Store.save(); });
   R = await Packs.current(state);
   if (!R) return showPackPicker();
   origin = { name: R.base.name, lat: R.base.lat, lng: R.base.lng, isGps: false };
