@@ -87,7 +87,8 @@ const Gacha = (() => {
     g.hist.unshift({ id: hit.s.id, t: Date.now(), mode });
     g.hist = g.hist.slice(0, HIST_MAX);
     g.today = { ymd: Crowd.ymd(new Date()), id: hit.s.id, done: false };   // 今日のボーナスは最後に引いた場所だけ
-    const tips = TIPS[hit.s.type] || TIPS.nature;
+    // スポットごとの楽しみ方（地域パックの tips）があれば、それを使う。なければ種類ごとの共通のヒント
+    const tips = hit.s.tips && hit.s.tips.length ? hit.s.tips : TIPS[hit.s.type] || TIPS.nature;
     return { ...hit, tip: tips[Math.floor(rand() * tips.length)], pool: list.length };
   }
 
