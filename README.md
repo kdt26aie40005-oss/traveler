@@ -18,7 +18,7 @@
 | カメラ | キャラ（仮名：あなぽ）と一緒に撮影、穴場・空いている時間で多く成長、限定衣装、共有・保存 | 機能2 |
 | 設定 | 文字の大きさ、キャラ機能のON/OFF、アプリ名の表示、データ削除、出典 | 共通ルール |
 
-- 地域パックは「鎌倉」1地域だけ（`data/kamakura.js`）。
+- 地域パックは「神戸・三宮」（デモの目的地・49か所）と「鎌倉」（114か所）の2地域（`data/packs/`）。地域限定の衣装は、三宮が「マリン帽」、鎌倉が「あじさい帽子」。
 - 一度開くと、電波がなくてもアプリ本体と、見たことのある地図が表示できます。
 - データはスマホの中だけに保存します（デモでは localStorage。製品版は IndexedDB の予定）。
 
@@ -55,7 +55,7 @@ tools/make_sample_data.py  見本（作り物）の混雑データを作る
 docs/crowd-data.md  混雑データの形と学習のしかた
 private-data/       混雑の元データ（GitHubに上げない）
 js/chara.js         キャラの絵と成長、保存
-data/kamakura.js    地域パック（鎌倉・デモ用）
+data/packs/         地域パック（index.json＝配信している地域の一覧、kobe.json＝神戸・三宮、kamakura.json＝鎌倉）
 sw.js               電波なしで動かす仕組み
 tools/osm_import.py OpenStreetMapからスポットを取り込んで地域パックに足す（開発者のPCで実行）
 manifest.webmanifest / icons/   ホーム画面に追加するための設定とアイコン

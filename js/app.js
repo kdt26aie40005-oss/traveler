@@ -608,11 +608,11 @@
     });
   }
 
-  // デモ用：鎌倉にいなくても判定を試せるように、撮影場所と時刻を選べる（製品版では外す）
+  // デモ用：現地にいなくても判定を試せるように、撮影場所と時刻を選べる（製品版では外す）
   let demoSpot = "", demoTime = "";
   function demoBox() {
     return `<details class="demo-box"><summary>デモ用：撮影場所と時刻を選ぶ</summary>
-      <p class="small">鎌倉にいなくても、成長の判定を試せます。製品版にはありません。</p>
+      <p class="small">${esc(R.name)}にいなくても、成長の判定を試せます。製品版にはありません。</p>
       <label>撮影場所 <select id="demo-spot"><option value="">実際の現在地を使う</option>
         ${R.spots.map(s => `<option value="${s.id}" ${demoSpot === s.id ? "selected" : ""}>${esc(s.name)}${s.famous ? "" : "（穴場）"}</option>`).join("")}
         <option value="far" ${demoSpot === "far" ? "selected" : ""}>スポットから離れた場所</option></select></label>
@@ -709,6 +709,7 @@
     const fix = await getFix();
     const now = shotTime(fix.lat ?? R.base.lat, fix.lng ?? R.base.lng);
     const v = Fair.judge(state, { fix, now, spots: R.spots, hash });
+    v.region = R.id;   // 地域限定の衣装を決めるため
     const r = Chara.addShot(state, v);
     // 旅の記録：位置が取れたときだけ地点を足す（写真の枚数は位置がなくても数える）
     if (on("walk")) {
@@ -1176,7 +1177,7 @@
           <b>${esc(e.name)}</b> <span class="small">${esc(e.area || "")}</span><br>
           <span class="small">スポット${e.spots}か所・約${e.sizeKB}KB・${Packs.dateJa(e.updated)}時点</span></div>
           <div class="pack-btns"><button class="btn small" data-dl="${e.id}">ダウンロード</button></div></li>`).join("")}</ul>`
-          : `<p class="small">配信中の地域は、すべてダウンロード済みです（デモ版は鎌倉のみ）。</p>`)
+          : `<p class="small">配信中の地域は、すべてダウンロード済みです（デモ版は神戸・三宮と鎌倉）。</p>`)
         : `<p class="small">電波がないため、更新やほかの地域の確認はできません。</p>`}`;
 
     box.querySelectorAll("[data-use]").forEach(b => b.addEventListener("click", async () => {
@@ -1254,7 +1255,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.14.0";
+  const APP_VERSION = "0.15.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 

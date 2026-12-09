@@ -9,7 +9,7 @@ const Gacha = (() => {
     near: { name: "近場", desc: "歩いて15分以内から" }
   };
   const MAX_MIN = { omakase: 40, discover: 40, near: 15 };   // 歩いて何分までを抽選に入れるか
-  const W_FAMOUS = 0.6;       // 有名スポットの当たりやすさ（混雑を強めないよう低め。鎌倉で約4%）
+  const W_FAMOUS = 0.6;       // 有名スポットの当たりやすさ（混雑を強めないよう低め。鎌倉で約4%、三宮で約8%）
   const W_RECENT = 0.15;      // 最近出た場所の当たりやすさ
   const RECENT_N = 8;         // 「最近」とみなす件数
   const STAY_H = 1;           // 閉まるまでこれ以上時間がある場所だけ

@@ -1,6 +1,17 @@
 {
  "packs": [
   {
+   "id": "kobe-sannomiya",
+   "file": "kobe.json",
+   "name": "神戸・三宮",
+   "area": "兵庫県",
+   "version": "2026-12a",
+   "updated": "2026-12-09",
+   "spots": 49,
+   "sizeKB": 20.4,
+   "desc": "北野の異人館・南京町・港と、近くの穴場・美術館・展望地など（デモ用・49か所）"
+  },
+  {
    "id": "kamakura-demo",
    "file": "kamakura.json",
    "name": "鎌倉",

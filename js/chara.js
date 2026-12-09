@@ -5,8 +5,10 @@
 const Chara = (() => {
   const NAME = "あなぽ";
   const EXP_PER_LV = 30;
+  // 地域限定の衣装（region：地域パックの id。その地域の穴場で撮るともらえる）
   const COSTUMES = {
-    ajisai: { name: "あじさい帽子", note: "鎌倉限定・穴場で撮るともらえる" }
+    marine: { name: "マリン帽", note: "神戸限定・穴場で撮るともらえる", region: "kobe-sannomiya" },
+    ajisai: { name: "あじさい帽子", note: "鎌倉限定・穴場で撮るともらえる", region: "kamakura-demo" }
   };
 
   const lv = s => Math.floor(s.exp / EXP_PER_LV) + 1;
@@ -28,7 +30,12 @@ const Chara = (() => {
        <circle cx="100" cy="16" r="5" fill="#ffd166"/>`;
     const hat = wearing === "ajisai"
       ? `<g>${[[78, 58, "#8e9fe8"], [92, 50, "#a68be0"], [108, 50, "#7fb3e8"], [122, 58, "#b49be6"], [100, 60, "#9aa8f0"], [86, 64, "#c0a6ee"], [114, 64, "#8ec1ee"]]
-          .map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="11" fill="${c}"/>`).join("")}</g>` : "";
+          .map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="11" fill="${c}"/>`).join("")}</g>`
+      : wearing === "marine"
+      ? `<g><path d="M64 64 Q100 22 136 64 Z" fill="#fff" stroke="#24406b" stroke-width="3"/>
+           <rect x="62" y="58" width="76" height="10" rx="5" fill="#24406b"/>
+           <path d="M100 36 v12 M94 44 q6 6 12 0" stroke="#d9485f" stroke-width="2.5" fill="none" stroke-linecap="round"/></g>`
+      : "";
     const mouth = happy
       ? `<path d="M88 128 Q100 140 112 128" stroke="#3b2f2f" stroke-width="4" fill="none" stroke-linecap="round"/>`
       : `<path d="M90 134 L110 134" stroke="#3b2f2f" stroke-width="4" stroke-linecap="round"/>`;
@@ -108,10 +115,11 @@ const Chara = (() => {
       }
       state.exp += g;
       result.gained = g;
-      // 限定衣装：昼か朝夕に、穴場で撮るともらえる
-      if (!s.famous && !state.costumes.includes("ajisai")) {
-        state.costumes.push("ajisai");
-        result.newCostume = COSTUMES.ajisai;
+      // 限定衣装：その地域の穴場で、昼か朝夕に撮るともらえる（v.region＝撮影した地域パックの id）
+      const limited = Object.keys(COSTUMES).find(k => COSTUMES[k].region === v.region && !state.costumes.includes(k));
+      if (!s.famous && limited) {
+        state.costumes.push(limited);
+        result.newCostume = COSTUMES[limited];
       }
     }
     // 性格に合わせた一言（成長したときだけ）

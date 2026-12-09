@@ -19,7 +19,9 @@ OVERPASS = "https://overpass-api.de/api/interpreter"
 NEAR_SAME_M = 800     # 同じ名前ならこの距離までは同じ場所とみなす
 INSIDE_M = 80         # 先に選んだスポットにこれより近いものは、境内の建物などとみなして外す
 CURATED_NEAR_M = 150  # 手作りのスポットの近くにある同じ種類のものは、別名の同じ場所とみなして外す
-SKIP_NAMES = {"富士山"}  # 見える物の名前が付いているだけの展望地など
+SKIP_NAMES = {"富士山", "防火水そう"}  # 見える物の名前が付いているだけの展望地、観光地ではない物など
+RENAME = {"神戸らんぷミュージフム": "神戸らんぷミュージアム"}  # OSMの名前の誤字（OSM本体の修正も検討）
+SAME_PLACE_M = 300    # 手作りのスポットの名前で始まる物（「○○神社宝物殿」など）は、この距離までは同じ場所の一部とみなす
 
 # 種類ごとの営業時間の目安（OSMに書かれていないとき。画面では「未確認」と出す）
 HOURS_GUESS = {"temple": [9, 16], "shrine": [9, 17], "museum": [10, 16], "nature": [7, 17], "history": [9, 17]}
@@ -63,7 +65,9 @@ def kind(t):
         return None
     if t.get("amenity") == "place_of_worship":
         r = {"buddhist": "temple", "shinto": "shrine"}.get(t.get("religion"))
-        return (r, 1) if r and wiki else None          # 記事のないものは境内の小さなお堂が多い
+        if r:
+            return (r, 1) if wiki else None            # 記事のないものは境内の小さなお堂が多い
+        return ("history", 2) if wiki else None        # 教会・モスクなど（歴史のある建物として）
     if t.get("tourism") == "museum":
         return ("museum", 2)
     if t.get("natural") in ("peak", "beach") or t.get("tourism") == "viewpoint":
@@ -150,7 +154,10 @@ def main():
         if c.get("used"):
             continue
         name, ll = clean(c["t"]["name"]), c["ll"]
+        name = RENAME.get(name, name)
         if name in SKIP_NAMES:
+            continue
+        if any(norm(name).startswith(norm(s["name"])) and dist_m((s["lat"], s["lng"]), ll) < SAME_PLACE_M for s in curated):
             continue
         if any(s.get("type") == c["type"] and dist_m((s["lat"], s["lng"]), ll) < CURATED_NEAR_M for s in curated):
             continue
