@@ -78,6 +78,20 @@ main { max-width: 640px; margin: 0 auto; }
 .gacha-result .walk { margin: 0; }
 .gacha-tip { background: #fff8e1; border: 1px solid #f0d98a; border-radius: 10px; padding: .6rem .8rem; margin: .8rem 0; }
 .small-buddy { margin: .6rem 0; }
+#play-game { margin-top: .6rem; width: 100%; }
+
+/* 待ち時間ゲーム */
+.game { position: fixed; inset: 0; z-index: 2000; background: linear-gradient(#dff1e5, #f7f8f5); display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); touch-action: none; user-select: none; -webkit-user-select: none; }
+.game-panel { margin: auto; max-width: 420px; width: 100%; padding: 1rem 1.2rem; text-align: center; touch-action: auto; }
+.game-panel h2 { margin: 0 0 .4rem; font-size: 1.4rem; }
+.game-chara { width: 120px; height: auto; }
+.game-score { font-size: 2.4rem; font-weight: bold; margin: .2rem 0; color: var(--green); }
+.game-rule { text-align: left; font-size: .9rem; padding-left: 1.2rem; }
+.game-bar { display: flex; align-items: center; gap: .8rem; padding: .5rem 1rem; font-weight: bold; font-size: 1.1rem; }
+.game-bar #game-life { color: #d9485f; letter-spacing: .1em; }
+.game-bar .btn { margin-left: auto; }
+.game-cv { flex: 1; width: 100%; display: block; }
 
 
 .btn {

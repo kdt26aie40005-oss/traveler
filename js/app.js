@@ -13,6 +13,7 @@
     { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
     { key: "gacha", name: "さんぽガチャ", note: "自分では選ばない場所を、ガチャで1つ提案。OFFにするとホームのガチャが消えます" },
     { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
+    { key: "game", name: "待ち時間ゲーム", note: "相棒と遊べる「おやつキャッチ」。キャラと撮影がONのときだけ使えます。経験値は増えません", devOnly: true },
     { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
   ].filter(f => !(RELEASE && f.devOnly));
   const on = key => FEATURES.some(f => f.key === key) && state.settings.features[key] !== false;
@@ -130,11 +131,13 @@
         ${Chara.persona(state) ? `<span class="buddy-say">「${esc(Chara.pick(Chara.persona(state).greet, d.getDate()))}」</span><br>` : ""}
         <span class="small">穴場や、平日・朝の落ち着いた時間に撮ると、よく育ちます。</span>
         <div class="bar" aria-label="次のレベルまで"><i style="width:${(state.exp % Chara.EXP_PER_LV) / Chara.EXP_PER_LV * 100}%"></i></div></div>
-      </div>` : ""}
+      </div>
+      ${on("game") ? `<button class="btn ghost" id="play-game">${Chara.NAME}とあそぶ（おやつキャッチ）</button>` : ""}` : ""}
     `;
     $("#hour")?.addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
     $("#use-gps").addEventListener("click", useGps);
     $("#buddy")?.addEventListener("click", () => showTab("camera"));
+    $("#play-game")?.addEventListener("click", () => Game.open(state, Chara.svg(state), Chara.svg(state, { mood: "tired" }), renderHome));
     $("#tab-home").querySelectorAll("[data-gacha]").forEach(b => b.addEventListener("click", () => openGacha(b.dataset.gacha)));
     // 初めて開いたときは、性格を決める質問を出す（スキップしたら出さない）
     if (on("chara") && !state.flags.personaAsked) openPersona();
@@ -1208,7 +1211,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.12.0";
+  const APP_VERSION = "0.13.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
