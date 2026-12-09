@@ -133,7 +133,7 @@ const Trips = (() => {
     });
 
     g.fillStyle = "#5b6b62"; g.font = font(28);
-    g.fillText("#穴場さんぽ　混む前に、穴場へ。", 60, H - 60);
+    g.fillText("#穴場さんぽ　まだ知らない場所へ。", 60, H - 60);
     return new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
   }
 

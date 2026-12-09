@@ -17,6 +17,9 @@
   ].filter(f => !(RELEASE && f.devOnly));
   const on = key => FEATURES.some(f => f.key === key) && state.settings.features[key] !== false;
 
+  // アプリの軸の言葉（仮）
+  const CATCH = "定番の混雑を避けて、まだ知らない場所へ。";
+
   // ---------- 共通の計算 ----------
   function distM(a, b) {
     const r = 6371000, t = Math.PI / 180;
@@ -28,23 +31,20 @@
   const walkMin = (a, b) => Math.max(1, Math.round(distM(a, b) * 1.3 / 80));
 
   let origin = null;   // 距離を測る起点（最初は地域パックの基準の駅）
-  let viewHour = clampHour(new Date().getHours() + new Date().getMinutes() / 60);
+  let viewHour = RELEASE ? new Date().getHours() + new Date().getMinutes() / 60 : clampHour(new Date().getHours() + new Date().getMinutes() / 60);
   function clampHour(h) { return Math.min(17, Math.max(8, Math.floor(h))) + 0.5; }
   const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 
-  function badge(lvl) {
-    return `<span class="lv lv-${lvl.key}"><span class="marks" aria-hidden="true">${lvl.marks}</span>${lvl.label}</span>`;
-  }
-
-  // 有名スポットの代わりになる穴場（徒歩20分以内で、いちばん空いていそうな所）
-  function alternatives(spot, date, hour, n = 2) {
+  // 有名スポットの代わりになる穴場（その時間に開いていて、徒歩20分以内。性格の好きな種類→近い順）
+  function alternatives(spot, hour, n = 2) {
     return R.spots
-      .filter(s => !s.famous && s.id !== spot.id)
-      .map(s => ({ s, min: walkMin(spot, s), lvl: Crowd.level(s, date, hour) }))
-      .filter(x => x.min <= 20 && x.lvl.key !== "closed")
-      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key]) || a.min - b.min)
+      .filter(s => !s.famous && s.id !== spot.id && Crowd.isOpen(s, hour))
+      .map(s => ({ s, min: walkMin(spot, s) }))
+      .filter(x => x.min <= 20)
+      .sort((a, b) => (!!Chara.liked(state, b.s, true) - !!Chara.liked(state, a.s, true)) || a.min - b.min)
       .slice(0, n);
   }
+  const likeMark = s => Chara.liked(state, s, true) ? ` <span class="like" title="${esc(Chara.persona(state).name)}の好きな場所">${Chara.persona(state).mark}</span>` : "";
 
   // ---------- タブ ----------
   let current = "home";
@@ -66,26 +66,30 @@
   // ---------- ホーム ----------
   function renderHome() {
     const d = today();
+    const h = Math.floor(viewHour);
     const famous = R.spots.filter(s => s.famous);
-    const hidden = R.spots.filter(s => !s.famous)
-      .map(s => ({ s, lvl: Crowd.level(s, d, viewHour), min: walkMin(origin, s) }))
-      .filter(x => x.lvl.key !== "closed" && x.min <= 30)
-      .sort((a, b) => ({ low: 0, mid: 1, high: 2 }[a.lvl.key] - { low: 0, mid: 1, high: 2 }[b.lvl.key])
-        || (!!Chara.liked(state, b.s, true) - !!Chara.liked(state, a.s, true)) || a.min - b.min)
+    const hidden = R.spots.filter(s => !s.famous && Crowd.isOpen(s, viewHour))
+      .map(s => ({ s, min: walkMin(origin, s) }))
+      .filter(x => x.min <= 30)
+      .sort((a, b) => (!!Chara.liked(state, b.s, true) - !!Chara.liked(state, a.s, true)) || a.min - b.min)
       .slice(0, 6);
     const hours = [];
-    for (let h = 8; h <= 17; h++) hours.push(`<option value="${h + 0.5}" ${Math.floor(viewHour) === h ? "selected" : ""}>${h}時台</option>`);
+    for (let i = 8; i <= 17; i++) hours.push(`<option value="${i + 0.5}" ${h === i ? "selected" : ""}>${i}時台</option>`);
+    const quiet = Crowd.quietTime(d, viewHour);
 
     $("#tab-home").innerHTML = `
       <div class="hero">
-        <p class="catch">混む前に、穴場へ。</p>
+        <p class="catch">${esc(CATCH)}</p>
         <p class="sub">${esc(R.name)}・${d.getMonth() + 1}月${d.getDate()}日（${"日月火水木金土"[d.getDay()]}）<br>
           <span class="fresh">地域パックのデータの時点：${Packs.dateJa(R.updated)}</span></p>
-        <label class="hour-pick">見る時間 <select id="hour">${hours.join("")}</select></label>
+        ${RELEASE ? "" : `<label class="hour-pick">見る時間（デモ用） <select id="hour">${hours.join("")}</select></label>`}
       </div>
-      <p class="demo-note" role="note">デモ版：混雑予想は仮のデータで作った見本です。実際の混雑とは関係ありません。</p>
+      <p class="demo-note" role="note">デモ版：人気度・混みやすい傾向・営業時間などは仮の値です。</p>
       ${packUpdate ? `<p class="pack-note" role="note">「${esc(R.name)}」の地域パックに新しい版があります。設定の「地域パック」から更新できます。</p>` : ""}
       ${Packs.isOld(R) ? `<p class="pack-note" role="note">地域パックのデータが古くなっています（${Packs.dateJa(R.updated)}時点）。営業時間などが変わっている可能性があります。</p>` : ""}
+      <p class="time-hint ${quiet ? "quiet" : "busy"}">${quiet
+        ? `<span aria-hidden="true">🍃</span> ${h}時台は、比較的落ち着きやすい時間帯です（${Crowd.isDayOff(d) ? "朝の時間" : "平日"}）。`
+        : `<span aria-hidden="true">👥</span> 土日・祝日の${h}時台は、有名スポットが混みやすい時間帯です。穴場がおすすめ。`}</p>
 
       ${on("gacha") ? `<section class="gacha-entry" aria-labelledby="gacha-h">
         <h2 id="gacha-h">さんぽガチャ <small>自分では選ばない場所へ</small></h2>
@@ -94,27 +98,28 @@
         </div>
       </section>` : ""}
 
-      <h2>有名スポットの混雑予想と、代わりの穴場</h2>
+      <h2>有名スポットと、代わりの穴場</h2>
       <ul class="cards">
         ${famous.map(s => {
-          const lvl = Crowd.level(s, d, viewHour);
-          const alt = alternatives(s, d, viewHour, 1)[0];
+          const alt = alternatives(s, viewHour, 1)[0];
+          const busy = Crowd.busyTime(s, d, viewHour);
           return `<li class="card">
             <button class="card-main" data-spot="${s.id}">
-              <span class="name">${esc(s.name)}</span>${badge(lvl)}
+              <span class="name">${esc(s.name)}<br><span class="small">${esc(Crowd.trendShort(s))}</span></span>
+              ${busy ? `<span class="tag tag-busy">混みやすい時間帯</span>` : ""}
             </button>
-            ${alt && (lvl.key === "mid" || lvl.key === "high") ? `<button class="alt" data-spot="${alt.s.id}">
-              <span class="arrow" aria-hidden="true">→</span> 代わりに <b>${esc(alt.s.name)}</b>
-              <span class="walk">徒歩${alt.min}分</span>${badge(alt.lvl)}</button>` : ""}
+            ${alt ? `<button class="alt" data-spot="${alt.s.id}">
+              <span class="arrow" aria-hidden="true">→</span> 代わりに <b>${esc(alt.s.name)}</b>${likeMark(alt.s)}
+              <span class="walk">徒歩${alt.min}分</span></button>` : ""}
           </li>`;
         }).join("")}
       </ul>
 
-      <h2>いま空いていそうな穴場 <small>（${esc(origin.name)}から）</small></h2>
+      <h2>歩いて行ける穴場 <small>（${esc(origin.name)}から・${h}時台に開いている所）</small></h2>
       <ul class="cards">
         ${hidden.map(x => `<li class="card"><button class="card-main" data-spot="${x.s.id}">
-          <span class="name">${esc(x.s.name)}${Chara.liked(state, x.s, true) ? ` <span class="like" title="${esc(Chara.persona(state).name)}の好きな場所">${Chara.persona(state).mark}</span>` : ""}</span>
-          <span class="walk">徒歩${x.min}分</span>${badge(x.lvl)}</button></li>`).join("")}
+          <span class="name">${esc(x.s.name)}${likeMark(x.s)}</span>
+          <span class="walk">徒歩${x.min}分</span></button></li>`).join("")}
       </ul>
       <button class="btn ghost" id="use-gps">現在地からの距離にする</button>
 
@@ -123,11 +128,11 @@
         <div class="buddy-pic">${Chara.svg(state)}</div>
         <div><b>${Chara.NAME}</b>（仮）${personaTag()} Lv.${Chara.lv(state)}<br>
         ${Chara.persona(state) ? `<span class="buddy-say">「${esc(Chara.pick(Chara.persona(state).greet, d.getDate()))}」</span><br>` : ""}
-        <span class="small">穴場や空いている時間に撮ると、よく育ちます。</span>
+        <span class="small">穴場や、平日・朝の落ち着いた時間に撮ると、よく育ちます。</span>
         <div class="bar" aria-label="次のレベルまで"><i style="width:${(state.exp % Chara.EXP_PER_LV) / Chara.EXP_PER_LV * 100}%"></i></div></div>
       </div>` : ""}
     `;
-    $("#hour").addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
+    $("#hour")?.addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
     $("#use-gps").addEventListener("click", useGps);
     $("#buddy")?.addEventListener("click", () => showTab("camera"));
     $("#tab-home").querySelectorAll("[data-gacha]").forEach(b => b.addEventListener("click", () => openGacha(b.dataset.gacha)));
@@ -149,15 +154,11 @@
     }, () => toast("位置情報が許可されませんでした。距離は駅からの目安で表示します"), { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
   }
 
-  // ---------- スポットの詳細（2週間カレンダー） ----------
-  function openSpot(id, dateIdx = 0) {
+  // ---------- スポットの詳細 ----------
+  function openSpot(id) {
     const s = R.spots.find(x => x.id === id);
-    const base = today();
-    const days = [];
-    for (let i = 0; i < 14; i++) { const d = new Date(base); d.setDate(d.getDate() + i); days.push(d); }
-    const sel = days[dateIdx];
-    const hrs = Crowd.hourly(s, sel);
-    const alts = alternatives(s, sel, viewHour, 3);
+    const alts = alternatives(s, viewHour, 3);
+    const trend = Crowd.trend(s);
     const gq = encodeURIComponent(`${s.name} ${R.name}`);
     $("#sheet-body").innerHTML = `
       <h2 class="sheet-title">${esc(s.name)} ${s.famous ? '<span class="tag">有名</span>' : '<span class="tag tag-hidden">穴場</span>'}</h2>
@@ -165,30 +166,12 @@
       <p class="small">営業・参拝の目安：${fmtH(s.open[0])}〜${fmtH(s.open[1])}${s.hoursGuess ? "（未確認・公式の情報で確かめてください）" : ""}／${esc(origin.name)}から徒歩${walkMin(origin, s)}分
       ${s.facilities.length ? `<br>設備：${s.facilities.map(esc).join("・")}` : ""}</p>
 
-      <h3>2週間の混雑予想 <small>日付を押すと時間帯別に表示</small></h3>
-      <div class="cal" role="list">
-        ${days.map((d, i) => {
-          const lv = Crowd.dayLevel(s, d);
-          const hol = d.getDay() === 0 || d.getDay() === 6 || Crowd.isHoliday(d);
-          return `<button role="listitem" class="cal-day lv-${lv.key} ${i === dateIdx ? "sel" : ""} ${hol ? "hol" : ""}" data-i="${i}"
-            aria-label="${d.getMonth() + 1}月${d.getDate()}日 ${lv.label}">
-            <span class="dow">${"日月火水木金土"[d.getDay()]}</span><span class="dd">${d.getDate()}</span>
-            <span class="marks" aria-hidden="true">${lv.marks}</span></button>`;
-        }).join("")}
-      </div>
-
-      <h3>${sel.getMonth() + 1}月${sel.getDate()}日の時間帯別</h3>
-      <ul class="hours">
-        ${hrs.map(h => `<li><span class="h">${h.hour}時</span>
-          <span class="hbar lv-${h.level.key}" style="width:${Math.min(100, 15 + h.score * 70)}%"></span>
-          <span class="hl">${h.level.label}</span></li>`).join("")}
-      </ul>
-
-      <div class="notes" role="note">${Crowd.notes(s, sel).map(n => `<p>⚠ ${esc(n)}</p>`).join("")}
-        <p>⚠ デモ版のため、仮のデータで計算しています。</p></div>
+      ${trend.length ? `<h3>混みやすい傾向</h3>
+        <ul class="trend">${trend.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
+        <p class="small">一般的な傾向で、確実ではありません。お祭りやイベントの日は、ふだんより混むことがあります。正確な今の混雑は、Googleマップで確かめてください。</p>` : ""}
 
       ${alts.length ? `<h3>歩いて行ける穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
-        <span class="name">${esc(a.s.name)}</span><span class="walk">徒歩${a.min}分</span>${badge(a.lvl)}</button></li>`).join("")}</ul>` : ""}
+        <span class="name">${esc(a.s.name)}${likeMark(a.s)}</span><span class="walk">徒歩${a.min}分</span></button></li>`).join("")}</ul>` : ""}
 
       <div class="actions">
         ${on("walk") ? `<button class="btn" id="checkin">ここに来た（チェックイン）</button>` : ""}
@@ -198,7 +181,6 @@
         <button class="btn ghost small" id="report">情報が違う</button>
       </div>`;
     openSheet();
-    $("#sheet-body").querySelectorAll(".cal-day").forEach(b => b.addEventListener("click", () => openSpot(id, +b.dataset.i)));
     $("#sheet-body").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
     $("#show-on-map").addEventListener("click", () => { closeSheet(); showTab("map"); focusSpot = s.id; renderMap(); });
     $("#report").addEventListener("click", () => openReport(s));
@@ -243,7 +225,7 @@
 
   function showGachaResult(hit, mode) {
     const s = hit.s;
-    const alts = s.famous ? alternatives(s, today(), gachaHour(), 2) : [];
+    const alts = s.famous ? alternatives(s, gachaHour(), 2) : [];
     const fav = Gacha.isFav(state, s.id);
     $("#sheet-body").innerHTML = `
       <p class="gacha-label">さんぽガチャ（${esc(Gacha.MODES[mode].name)}）の結果</p>
@@ -257,7 +239,7 @@
       ${on("chara") ? `<div class="buddy small-buddy"><div class="buddy-pic">${Chara.svg(state)}</div>
         <div><span class="buddy-say">「${esc(gachaSay(hit, mode))}」</span>
         ${on("walk") ? `<br><span class="small">今日ここでチェックインすると、${Chara.NAME}の経験値+${Gacha.BONUS_EXP}</span>` : ""}</div></div>` : ""}
-      ${s.famous ? `<div class="notes" role="note"><p>混みやすい場所です。朝早い時間や平日は、比較的落ち着いていることが多いです（目安）。</p></div>
+      ${s.famous ? `<div class="notes" role="note"><p>人気の場所です。${esc(Crowd.trendShort(s))}。朝早い時間や平日は、比較的落ち着いていることが多いです（目安）。</p></div>
         ${alts.length ? `<h3>近くの穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
           <span class="name">${esc(a.s.name)}</span><span class="walk">徒歩${a.min}分</span></button></li>`).join("")}</ul>` : ""}` : ""}
       ${s.hoursGuess ? `<p class="small">営業・参拝の時間は未確認です。行く前に公式の情報で確かめてください。</p>` : ""}
@@ -332,7 +314,6 @@
       $("#map").innerHTML = `<p class="pad">地図を読み込めませんでした（オフライン中の可能性があります）。スポット一覧はホームから見られます。</p>`;
       return;
     }
-    const d = today();
     if (!map) {
       spotBounds = L.latLngBounds(R.spots.map(s => [s.lat, s.lng]));
       map = L.map("map", {
@@ -350,19 +331,19 @@
     Object.values(markers).forEach(m => m.remove());
     markers = {};
     R.spots.forEach(s => {
-      const lvl = Crowd.level(s, d, viewHour);
+      const open = Crowd.isOpen(s, viewHour);
       const icon = L.divIcon({
         className: "",
-        html: `<div class="pin lv-${lvl.key} ${s.famous ? "famous" : ""}"><span>${s.famous ? "★" : "穴"}</span></div>`,
+        html: `<div class="pin ${s.famous ? "famous" : "hidden-spot"} ${open ? "" : "closed"}"><span>${s.famous ? "★" : "穴"}</span></div>`,
         iconSize: [PIN, PIN], iconAnchor: [PIN / 2, PIN / 2], popupAnchor: [0, -PIN / 2]
       });
       const m = L.marker([s.lat, s.lng], { icon, title: s.name, zIndexOffset: s.famous ? 1000 : 0 }).addTo(map);   // 有名スポットを上に
       m.bindTooltip(esc(s.name), { permanent: true, direction: "bottom", offset: [0, PIN / 2], className: "pin-label" });
-      m.bindPopup(`<b>${esc(s.name)}</b><br>${badge(lvl)}<br><button class="btn small" data-open="${s.id}">くわしく見る</button>`);
+      m.bindPopup(`<b>${esc(s.name)}</b><br><span class="small">${s.famous ? esc(Crowd.trendShort(s)) : "穴場"}${open ? "" : "・この時間は閉まっています"}</span><br><button class="btn small" data-open="${s.id}">くわしく見る</button>`);
       m.on("popupopen", e => e.popup.getElement().querySelector("[data-open]").addEventListener("click", () => openSpot(s.id)));
       markers[s.id] = m;
     });
-    $("#map-legend").innerHTML = `${Math.floor(viewHour)}時台の予想：${badge(Crowd.LEVELS.low)} ${badge(Crowd.LEVELS.mid)} ${badge(Crowd.LEVELS.high)}　★有名　穴＝穴場（縮小すると点）`;
+    $("#map-legend").innerHTML = `<span class="pin-key famous">★</span>有名　<span class="pin-key hidden-spot">穴</span>穴場（縮小すると点）　<span class="pin-key closed">－</span>${Math.floor(viewHour)}時台は閉まっている`;
     setTimeout(() => {
       map.invalidateSize();
       if (focusSpot && markers[focusSpot]) { map.setView(markers[focusSpot].getLatLng(), 16); markers[focusSpot].openPopup(); focusSpot = null; }
@@ -681,7 +662,7 @@
 
     const fix = await getFix();
     const now = shotTime(fix.lat ?? R.base.lat, fix.lng ?? R.base.lng);
-    const v = Fair.judge(state, { fix, now, spots: R.spots, hash, crowdLevel: (s, t) => Crowd.level(s, t, t.getHours() + 0.5) });
+    const v = Fair.judge(state, { fix, now, spots: R.spots, hash });
     const r = Chara.addShot(state, v);
     // 旅の記録：位置が取れたときだけ地点を足す（写真の枚数は位置がなくても数える）
     if (on("walk")) {
@@ -954,7 +935,7 @@
       <button class="btn ghost small" id="s-persona">性格を${Chara.persona(state) ? "変える" : "決める"}</button>` : ""}
 
       <h3>地域パック</h3>
-      <p class="small">行き先のスポットや混雑予想のデータです。スマホの中に保存するので、電波がなくても使えます。消しても、もう一度ダウンロードすれば元に戻ります。</p>
+      <p class="small">行き先のスポットのデータです。スマホの中に保存するので、電波がなくても使えます。消しても、もう一度ダウンロードすれば元に戻ります。</p>
       <div id="s-packs"><p class="small">読み込み中…</p></div>
 
       <h3>ホーム画面に追加しましょう</h3>
@@ -990,7 +971,7 @@
         <li>地図：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院 地理院タイル</a></li>
         <li>地図ライブラリ：Leaflet（BSD-2-Clause）</li>
         <li>スポットの名前・位置：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>（ODbL）</li>
-        <li>混雑予想・人気度：デモ用の仮データ</li>
+        <li>人気度・混みやすい傾向・営業時間：デモ用の仮データ</li>
         ${on("prep") ? `<li>${esc(Prep.credit)}（持ち物チェックリストで使用）</li>` : ""}
       </ul>
       <p class="small">穴場さんぽ デモ版 ${APP_VERSION} ／ 地域パック：${esc(R.name)}（${Packs.dateJa(R.updated)}時点）</p>`;
@@ -1102,8 +1083,8 @@
     document.body.classList.add("no-pack");
     document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-home"));
     const el = $("#tab-home");
-    el.innerHTML = `<div class="hero"><p class="catch">混む前に、穴場へ。</p><p class="sub">まず、行き先の地域パックをダウンロードしてください。</p></div>
-      <p class="small">地域パックには、スポットや混雑予想のデータが入っています。一度ダウンロードすれば、電波がなくても使えます。</p>
+    el.innerHTML = `<div class="hero"><p class="catch">${esc(CATCH)}</p><p class="sub">まず、行き先の地域パックをダウンロードしてください。</p></div>
+      <p class="small">地域パックには、スポットのデータが入っています。一度ダウンロードすれば、電波がなくても使えます。</p>
       <div id="pick-list"><p class="small">一覧を読み込み中…</p></div>`;
     const cat = await Packs.catalog();
     if (!cat) {
@@ -1191,7 +1172,7 @@
     url: "",   // 例："https://docs.google.com/forms/d/e/xxxxxxxx/viewform"
     entry: { kind: "", spot: "", detail: "", info: "" }   // 例：{ kind: "entry.123456", ... }
   };
-  const REPORT_KINDS = ["営業時間・定休日", "場所（地図の位置）", "混雑予想", "設備（トイレ・車いすなど）", "スポットがなくなった", "その他"];
+  const REPORT_KINDS = ["営業時間・定休日", "場所（地図の位置）", "混みやすさの説明", "設備（トイレ・車いすなど）", "スポットがなくなった", "その他"];
   const APP_KINDS = ["動きがおかしい（不具合）", "使い方が分かりにくい", "ほしい機能がある", "その他"];
 
   function openReport(spot) {
@@ -1227,7 +1208,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.11.0";
+  const APP_VERSION = "0.12.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -1237,16 +1218,17 @@
       document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-home"));
       const steps = [
         () => `<div class="guide-hero"><div class="guide-pic">${Chara.svg(state)}</div>
-            <p class="catch">混む前に、穴場へ。</p></div>
-          <p>穴場さんぽは、混雑をさけて、静かな穴場を楽しむための旅アプリです。</p>
+            <p class="catch">${esc(CATCH)}</p></div>
+          <p>穴場さんぽは、定番の混雑をさけて、まだ知らない穴場と出会うための旅アプリです。</p>
           <ul class="guide-list">
-            <li>📅 有名スポットの<b>混雑予想</b>と、歩いて行ける<b>代わりの穴場</b></li>
+            <li>🎲 <b>さんぽガチャ</b>で、自分では選ばない場所と出会う</li>
+            <li>🗺 有名スポットの<b>混みやすい時間</b>と、歩いて行ける<b>代わりの穴場</b></li>
             <li>📶 地域パックを入れておけば、<b>電波がなくても</b>使える</li>
             <li>🌱 旅の相棒「${Chara.NAME}」と写真を撮って、いっしょに成長</li>
           </ul>`,
         () => `<h2>はじめる前に、大切なお約束</h2>
           <ul class="guide-list">
-            <li>⚠ 混雑予想は<b>目安</b>です。確実ではありません。イベントの日は外れます。</li>
+            <li>⚠ 混みやすさの説明は<b>一般的な傾向</b>で、確実ではありません。正確な今の混雑は、Googleマップで確かめてください。</li>
             <li>🚶 <b>歩きながら操作しないでください。</b>撮影や地図を見るときは、立ち止まって。</li>
             <li>🚧 立入禁止の場所や私有地には入らないでください。</li>
             <li>📱 データはすべて<b>このスマホの中だけ</b>に保存し、外には送りません。</li>

@@ -39,8 +39,8 @@ const Packs = (() => {
     return all.find(p => p.id === state.settings.region) || all[0] || null;
   }
 
-  // 新しい版があるか（一覧の updated が、保存した物より新しい）
-  const newer = (entry, pack) => !!entry && !!pack && entry.updated > (pack.updated || "");
+  // 新しい版があるか（一覧の updated が保存した物より新しい、または版の名前が違う）
+  const newer = (entry, pack) => !!entry && !!pack && (entry.updated > (pack.updated || "") || (!!entry.version && entry.version !== pack.version));
 
   function dateJa(ymd) {
     if (!ymd) return "不明";

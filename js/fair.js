@@ -76,7 +76,7 @@ const Fair = (() => {
   // ---------- 判定 ----------
   // fix：{ lat, lng, acc } または { error: "denied" | "unavailable" }
   // 戻り値：grow（成長するか）, band, spot, notes（画面に出す説明）, retry（もう一度試してほしいとき）
-  function judge(state, { fix, now, spots, crowdLevel, hash }) {
+  function judge(state, { fix, now, spots, hash }) {
     const v = { grow: false, band: null, spot: null, notes: [], retry: false, line: null, similar: false };
     state.flags = state.flags || {};
 
@@ -147,7 +147,7 @@ const Fair = (() => {
 
     // ここまで来たら成長する
     v.grow = true;
-    v.lvl = crowdLevel(spot, now);
+    v.quiet = Crowd.quietTime(now, h);   // 平日、または朝早い時間
     state.lastShot[spot.id] = ymd;
 
     // 似た写真：最近の写真とほぼ同じなら、経験値を減らす

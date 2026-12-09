@@ -83,7 +83,7 @@ const Chara = (() => {
   const pick = (arr, n) => arr[((n % arr.length) + arr.length) % arr.length];
 
   // 撮影1回ぶんの経験値を計算して反映する
-  // v：Fair.judge の結果（grow・spot・band・lvl・similar・notes）
+  // v：Fair.judge の結果（grow・spot・band・quiet・similar・notes）
   const BASE = 10, BONUS_HIDDEN = 10, BONUS_QUIET = 5, BONUS_LIKE = 5;
   const TWILIGHT_RATE = 0.25;   // 朝夕はボーナスの1/4だけ（通常10・ボーナス20なら12〜13）
   function addShot(state, v) {
@@ -94,7 +94,7 @@ const Chara = (() => {
       let bonus = 0;
       result.reasons.push(`「${s.name}」で撮影 +${BASE}`);
       if (!s.famous) { bonus += BONUS_HIDDEN; result.reasons.push(`穴場で撮影 +${BONUS_HIDDEN}`); }
-      if (v.lvl && v.lvl.key === "low") { bonus += BONUS_QUIET; result.reasons.push(`空いている時間 +${BONUS_QUIET}`); }
+      if (v.quiet) { bonus += BONUS_QUIET; result.reasons.push(`落ち着いた時間（平日・朝） +${BONUS_QUIET}`); }
       const like = liked(state, s);
       if (like) { bonus += BONUS_LIKE; result.reasons.push(`${persona(state).name}の好きな場所（${like}） +${BONUS_LIKE}`); }
       let g = BASE + bonus;
