@@ -1,9 +1,9 @@
 // 電波がなくても開けるようにするための仕組み（Service Worker）
-const VERSION = "v0.10.0";
+const VERSION = "v0.11.0";
 const APP = "app-" + VERSION;
 const TILES = "tiles";
 const FILES = [
-  "./", "index.html", "css/style.css", "js/app.js", "js/crowd.js", "js/store.js", "js/packs.js", "js/fair.js", "js/chara.js", "js/trips.js", "js/prep.js",
+  "./", "index.html", "css/style.css", "js/app.js", "js/crowd.js", "js/store.js", "js/packs.js", "js/fair.js", "js/chara.js", "js/trips.js", "js/prep.js", "js/gacha.js",
   "manifest.webmanifest", "privacy.html", "terms.html", "css/doc.css", "icons/icon.svg", "icons/icon-192.png",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

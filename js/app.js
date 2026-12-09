@@ -11,6 +11,7 @@
   // 機能を増やしたら、ここに足す（設定画面に自動で並ぶ）
   const FEATURES = [
     { key: "chara", name: "キャラと撮影", note: "旅の相棒と一緒に写真を撮って育てる。OFFにするとカメラのタブが消えます" },
+    { key: "gacha", name: "さんぽガチャ", note: "自分では選ばない場所を、ガチャで1つ提案。OFFにするとホームのガチャが消えます" },
     { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
     { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
   ].filter(f => !(RELEASE && f.devOnly));
@@ -86,6 +87,13 @@
       ${packUpdate ? `<p class="pack-note" role="note">「${esc(R.name)}」の地域パックに新しい版があります。設定の「地域パック」から更新できます。</p>` : ""}
       ${Packs.isOld(R) ? `<p class="pack-note" role="note">地域パックのデータが古くなっています（${Packs.dateJa(R.updated)}時点）。営業時間などが変わっている可能性があります。</p>` : ""}
 
+      ${on("gacha") ? `<section class="gacha-entry" aria-labelledby="gacha-h">
+        <h2 id="gacha-h">さんぽガチャ <small>自分では選ばない場所へ</small></h2>
+        <div class="gacha-modes">
+          ${Object.entries(Gacha.MODES).map(([k, m]) => `<button class="gacha-mode" data-gacha="${k}"><b>${esc(m.name)}</b><span>${esc(m.desc)}</span></button>`).join("")}
+        </div>
+      </section>` : ""}
+
       <h2>有名スポットの混雑予想と、代わりの穴場</h2>
       <ul class="cards">
         ${famous.map(s => {
@@ -122,6 +130,7 @@
     $("#hour").addEventListener("change", e => { viewHour = parseFloat(e.target.value); renderHome(); });
     $("#use-gps").addEventListener("click", useGps);
     $("#buddy")?.addEventListener("click", () => showTab("camera"));
+    $("#tab-home").querySelectorAll("[data-gacha]").forEach(b => b.addEventListener("click", () => openGacha(b.dataset.gacha)));
     // 初めて開いたときは、性格を決める質問を出す（スキップしたら出さない）
     if (on("chara") && !state.flags.personaAsked) openPersona();
     $("#tab-home").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
@@ -201,6 +210,85 @@
   function closeSheet() { $("#sheet").hidden = true; document.body.classList.remove("noscroll"); }
   $("#sheet .sheet-close").addEventListener("click", closeSheet);
   $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+
+  // ---------- さんぽガチャ（機能9） ----------
+  const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // デモ版はホームの「見る時間」で抽選（公開版は今の時刻）
+  const gachaHour = () => RELEASE ? new Date().getHours() + new Date().getMinutes() / 60 : viewHour;
+
+  function openGacha(mode) {
+    const p = Chara.persona(state);
+    const ctx = { spots: R.spots, origin, hour: gachaHour(), walkMin, likes: p ? p.likes.filter(t => t !== "hidden") : [] };
+    const hit = Gacha.draw(state, mode, ctx);
+    Store.save();
+    if (!hit) {
+      $("#sheet-body").innerHTML = `<h2 class="sheet-title">さんぽガチャ</h2>
+        <p>${Math.floor(ctx.hour)}時台に開いている場所が、${esc(origin.name)}の近くに見つかりませんでした。</p>
+        <p class="small">ガチャは7時〜18時に、閉まる直前でない場所から出ます。${mode === "near" ? "「おまかせ」なら、少し遠くまで探せます。" : "明るい時間にもう一度どうぞ。"}</p>`;
+      return openSheet();
+    }
+    $("#sheet-body").innerHTML = `<div class="gacha-roll" aria-live="polite">
+        <div class="capsule" aria-hidden="true"><span></span></div>
+        <p>${esc(Gacha.MODES[mode].name)}で抽選中…</p></div>`;
+    openSheet();
+    setTimeout(() => showGachaResult(hit, mode), reduceMotion() ? 0 : 1300);
+  }
+
+  function gachaSay(hit, mode) {
+    if (hit.s.famous) return "人気の場所だね。混んでいたら、近くの穴場にしようね。";
+    if (Chara.liked(state, hit.s, true)) return "ここ、好きな感じ！ 行ってみたいな。";
+    if (mode === "discover") return "いつもと違う場所も、きっと楽しいよ！";
+    return "どんな場所かな？ 楽しみ！";
+  }
+
+  function showGachaResult(hit, mode) {
+    const s = hit.s;
+    const alts = s.famous ? alternatives(s, today(), gachaHour(), 2) : [];
+    const fav = Gacha.isFav(state, s.id);
+    $("#sheet-body").innerHTML = `
+      <p class="gacha-label">さんぽガチャ（${esc(Gacha.MODES[mode].name)}）の結果</p>
+      <div class="gacha-result">
+        <p class="gacha-type">${esc(Gacha.TYPE_LABEL[s.type] || "スポット")} ${s.famous ? '<span class="tag">有名</span>' : '<span class="tag tag-hidden">穴場</span>'}</p>
+        <h2 class="gacha-name">${esc(s.name)}</h2>
+        <p class="walk">${esc(origin.name)}から徒歩${hit.min}分（目安）</p>
+      </div>
+      ${Gacha.hasDesc(s) ? `<p>${esc(s.desc)}</p>` : ""}
+      <div class="gacha-tip"><b>楽しみ方のヒント</b><br>${esc(hit.tip)}</div>
+      ${on("chara") ? `<div class="buddy small-buddy"><div class="buddy-pic">${Chara.svg(state)}</div>
+        <div><span class="buddy-say">「${esc(gachaSay(hit, mode))}」</span>
+        ${on("walk") ? `<br><span class="small">今日ここでチェックインすると、${Chara.NAME}の経験値+${Gacha.BONUS_EXP}</span>` : ""}</div></div>` : ""}
+      ${s.famous ? `<div class="notes" role="note"><p>混みやすい場所です。朝早い時間や平日は、比較的落ち着いていることが多いです（目安）。</p></div>
+        ${alts.length ? `<h3>近くの穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
+          <span class="name">${esc(a.s.name)}</span><span class="walk">徒歩${a.min}分</span></button></li>`).join("")}</ul>` : ""}` : ""}
+      ${s.hoursGuess ? `<p class="small">営業・参拝の時間は未確認です。行く前に公式の情報で確かめてください。</p>` : ""}
+      <div class="actions">
+        <button class="btn" data-spot="${s.id}">くわしく見る</button>
+        <button class="btn ghost" id="g-map">地図で見る</button>
+        <button class="btn ghost" id="g-fav" aria-pressed="${fav}">${fav ? "★ お気に入り済み" : "☆ お気に入りに追加"}</button>
+        <button class="btn ghost" id="g-again">もう一回引く</button>
+      </div>
+      <p class="small">候補${hit.pool}か所から抽選しました。夜や閉まる直前の場所は出ません。</p>
+      ${gachaHistory()}`;
+    $("#sheet .sheet-inner").scrollTop = 0;
+    $("#sheet-body").querySelectorAll("[data-spot]").forEach(b => b.addEventListener("click", () => openSpot(b.dataset.spot)));
+    $("#g-map").addEventListener("click", () => { closeSheet(); focusSpot = s.id; showTab("map"); });
+    $("#g-fav").addEventListener("click", () => { Gacha.toggleFav(state, s.id); Store.save(); showGachaResult(hit, mode); });
+    $("#g-again").addEventListener("click", () => openGacha(mode));
+  }
+
+  // これまでに出た場所（お気に入りを先に）
+  function gachaHistory() {
+    const g = Gacha.data(state);
+    const seen = new Set();
+    const ids = [...g.favs, ...g.hist.map(h => h.id)]
+      .filter(id => !seen.has(id) && seen.add(id) && R.spots.some(s => s.id === id)).slice(0, 10);
+    if (ids.length < 2) return "";
+    return `<h3>これまでに出た場所</h3><ul class="cards">${ids.map(id => {
+      const s = R.spots.find(x => x.id === id);
+      return `<li class="card"><button class="card-main" data-spot="${id}"><span class="name">${g.favs.includes(id) ? "★ " : ""}${esc(s.name)}</span>
+        <span class="walk">徒歩${walkMin(origin, s)}分</span></button></li>`;
+    }).join("")}</ul>`;
+  }
 
   // ---------- マップ ----------
   let map = null, markers = {}, focusSpot = null, spotBounds = null, tileLayer = null;
@@ -647,7 +735,9 @@
     const d = Trips.distM(fix, spot), r = spot.r || 150;
     if (d > r) return toast(`「${spot.name}」から約${Math.round(d)}m離れています。近くまで行ってから押してください`);
     const trip = await Trips.addPoint(R, { lat: fix.lat, lng: fix.lng, t: await pointTime(fix), kind: "checkin", spotId: spot.id });
-    toast(`「${spot.name}」にチェックインしました（今日の歩いた距離：約${Trips.km(trip.dist)}）`);
+    const bonus = on("gacha") && on("chara") ? Gacha.bonus(state, spot.id) : 0;
+    if (bonus) Store.save();
+    toast(`「${spot.name}」にチェックインしました（今日の歩いた距離：約${Trips.km(trip.dist)}）${bonus ? `。ガチャで出た場所なので、${Chara.NAME}の経験値+${bonus}！` : ""}`);
   }
 
   // ---------- きろく（旅の記録） ----------
@@ -1137,7 +1227,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.10.0";
+  const APP_VERSION = "0.11.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
