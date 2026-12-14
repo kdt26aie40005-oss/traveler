@@ -21,6 +21,39 @@
    "spots": 114,
    "sizeKB": 36.6,
    "desc": "有名な寺社と、近くの穴場・美術館・展望地など（デモ用・114か所）"
+  },
+  {
+   "id": "kyoto-higashiyama",
+   "file": "kyoto.json",
+   "name": "京都・東山",
+   "area": "京都府",
+   "version": "2026-12a",
+   "updated": "2026-12-14",
+   "spots": 10,
+   "sizeKB": 4.7,
+   "desc": "清水寺・八坂神社・祇園と、近くの穴場の寺社（デモ用・10か所）"
+  },
+  {
+   "id": "nara-park",
+   "file": "nara.json",
+   "name": "奈良公園",
+   "area": "奈良県",
+   "version": "2026-12a",
+   "updated": "2026-12-14",
+   "spots": 9,
+   "sizeKB": 4.1,
+   "desc": "東大寺・春日大社・鹿のいる公園と、近くの穴場（デモ用・9か所）"
+  },
+  {
+   "id": "tokyo-asakusa",
+   "file": "asakusa.json",
+   "name": "浅草",
+   "area": "東京都",
+   "version": "2026-12a",
+   "updated": "2026-12-14",
+   "spots": 8,
+   "sizeKB": 3.6,
+   "desc": "浅草寺・雷門・仲見世と、近くの穴場（デモ用・8か所）"
   }
  ]
 }

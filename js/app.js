@@ -15,8 +15,8 @@
     { key: "walk", name: "歩いた距離と旅の記録", note: "撮影・チェックインした場所から、歩いた距離や行ったスポットを記録。OFFにすると「きろく」のタブが消えます" },
     { key: "survey", name: "混雑アンケート", note: "スポットの近くで「いまの混み具合」を教えてもらい、混雑予測をよくするために使います。送るかどうかは選べます" },
     { key: "predict", name: "混雑予測（試作）", note: "学習したデータと、時間帯・曜日・季節・天気予報から、スポットの詳細に混み具合の予測を出す。後の版で使う予定の試作です", devOnly: true },
-    { key: "game", name: "待ち時間ゲーム", note: "相棒と遊べる「おやつキャッチ」。キャラと撮影がONのときだけ使えます。経験値は増えません", devOnly: true },
-    { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます", devOnly: true }
+    { key: "game", name: "待ち時間ゲーム", note: "相棒と遊べる「おやつキャッチ」。キャラと撮影がONのときだけ使えます。経験値は増えません" },
+    { key: "prep", name: "持ち物チェックリスト", note: "旅の日数・季節・メンバー・天気予報から持ち物を出し、詰めた物にチェック。OFFにすると「準備」のタブが消えます" }
   ].filter(f => !(RELEASE && f.devOnly));
   const on = key => FEATURES.some(f => f.key === key) && state.settings.features[key] !== false;
 
@@ -950,7 +950,6 @@
     let cat = "";
     $("#tab-prep").innerHTML = `
       <h2>旅の準備 <small>持ち物チェックリスト</small></h2>
-      ${RELEASE ? "" : `<p class="small">※この機能は、公開版では隠す予定です。</p>`}
       <fieldset class="prep-trip"><legend>旅の情報</legend>
         <label>出発日 <input type="date" id="p-start" value="${T.start}"></label>
         <label>日数 <select id="p-days">${DAY_LABELS.map((l, i) => `<option value="${i + 1}" ${T.days === i + 1 ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -1346,7 +1345,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.16.1";
+  const APP_VERSION = "0.17.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
