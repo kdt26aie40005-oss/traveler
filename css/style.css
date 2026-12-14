@@ -111,8 +111,9 @@ main { max-width: 640px; margin: 0 auto; }
 .game-score { font-size: 2.4rem; font-weight: bold; margin: .2rem 0; color: var(--green); }
 .game-rule { text-align: left; font-size: .9rem; padding-left: 1.2rem; }
 .game-bar { display: flex; align-items: center; gap: .8rem; padding: .5rem 1rem; font-weight: bold; font-size: 1.1rem; }
-.game-bar #game-life { color: #d9485f; display: inline-flex; gap: .15rem; }
-.heart { display: inline-block; }
+.game-bar #game-life { color: #d9485f; display: inline-flex; gap: .15rem; height: 1.3em; line-height: 1; }
+/* ハートの枠を固定する（♡・💔は字体によって背が高く、バーが高くなって画面が下がるため） */
+.heart { display: inline-flex; align-items: center; justify-content: center; width: 1.3em; height: 1.3em; line-height: 1; overflow: visible; }
 .heart.empty { color: #c9a3aa; }
 .heart.broken { animation: heart-break .7s ease-in forwards; }
 @keyframes heart-break {
@@ -126,7 +127,7 @@ main { max-width: 640px; margin: 0 auto; }
 @keyframes hit-flash { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .heart.broken { animation: none; } }
 .game-bar .btn { margin-left: auto; }
-.game-cv { flex: 1; width: 100%; display: block; }
+.game-cv { flex: 1; min-height: 0; width: 100%; display: block; }
 
 
 .btn {
