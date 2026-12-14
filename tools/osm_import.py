@@ -4,7 +4,7 @@
 #   python tools/osm_import.py data/packs/kamakura.json
 #   python tools/osm_import.py data/packs/kamakura.json --cache osm.json   … 取得済みのデータを使う
 #
-# - 手で作ったスポット（"src" がないもの）はそのまま残し、位置だけOSMの正確な値に直す
+# - 手で作ったスポット（"src" がないもの）はそのまま残し、位置だけOSMの正確な値に直す（"checked" 付きは位置も直さない）
 # - OSMから足したスポット（"src": "osm"）は、実行するたびに作り直す
 # - データの出典：© OpenStreetMap contributors（ODbL）。パックの sources に書き込む
 import json
@@ -24,7 +24,12 @@ SKIP_NAMES = {"富士山", "防火水そう",  # 見える物の名前が付い�
               # 観光地ではない物・名前が説明文になっている物・手作りのスポットと同じ場所（2026-12-14 京都・奈良・浅草）
               "納骨堂", "Salvation Army Kyoto Corps", "撮り鉄", "Best Breakfast Point",
               "Ancien réservoir d'eau du Haut District", "- 夕日見処ポイント", "神石「出現石」or「額塚」", "国宝館", "奈良公園",
-              "View of Tokyo Skytree from Sumida River Walk", "View of Tokyo Skytree across Sumida river", "ダールルアルカム・マスジド"}
+              "View of Tokyo Skytree from Sumida River Walk", "View of Tokyo Skytree across Sumida river", "ダールルアルカム・マスジド",
+              # 確認して外した物（2026-12-14、子エージェントの調査）
+              "宝蔵寺", "得浄明院",                      # 京都：ふだんは非公開
+              "見初社",                                  # 奈良：門が閉じていて参拝できない
+              "市立鎌倉国宝館", "鎌倉文学館", "源氏山",    # 鎌倉：長期休館・休館・源氏山公園と重複
+              "通覚寺", "永見寺", "天嶽院", "萬隆寺", "源光寺", "本然寺", "皆應寺", "東光院", "善龍寺", "満照寺", "遍照院", "玉宗寺"}  # 浅草：見学の案内が見つからない・見どころが墓地だけ
 RENAME = {"神戸らんぷミュージフム": "神戸らんぷミュージアム",  # OSMの名前の誤字（OSM本体の修正も検討）
           "白毫寺 (Byakugō-ji)": "白毫寺"}
 SAME_PLACE_M = 300    # 手作りのスポットの名前で始まる物（「○○神社宝物殿」など）は、この距離までは同じ場所の一部とみなす
@@ -149,7 +154,8 @@ def main():
             n1, n2 = norm(s["name"]), norm(c["t"]["name"])
             if (n1 in n2 or n2 in n1) and dist_m((s["lat"], s["lng"]), c["ll"]) < NEAR_SAME_M:
                 c["used"] = True
-                if s.get("type") != "street":   # 通りは線なので、中心の位置に直さない
+                # 通りは線なので、中心の位置に直さない。確かめ済み（"checked"）のスポットも、確かめた位置のまま
+                if s.get("type") != "street" and not s.get("checked"):
                     s["lat"], s["lng"] = round(c["ll"][0], 5), round(c["ll"][1], 5)
                     fixed += 1
                 break
