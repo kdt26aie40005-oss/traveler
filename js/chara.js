@@ -69,13 +69,13 @@ const Chara = (() => {
       shot: ["新しい発見だ！", "ここ、穴場だね！", "次はどこへ行く？"]
     },
     gourmet: {
-      name: "グルメ型", mark: "🍡", likes: ["street"],
-      desc: "おいしいものが大好き。通りや商店街で撮ると、よく育ちます。",
+      name: "グルメ型", mark: "🍡", likes: ["street", "food"],
+      desc: "おいしいものが大好き。グルメのお店や、通り・商店街で撮ると、よく育ちます。",
       greet: ["おなかすいたな〜。名物はなんだろう？", "食べ歩き、空いているうちに行こう！", "今日のおやつは何にする？"],
       shot: ["いいにおいがする！", "おいしそう！", "次はあまいものがいいな。"]
     }
   };
-  const TYPE_NAMES = { shrine: "神社", temple: "お寺", street: "通り・商店街", nature: "自然", museum: "美術館・資料館", history: "史跡" };
+  const TYPE_NAMES = { shrine: "神社", temple: "お寺", street: "通り・商店街", nature: "自然", museum: "美術館・資料館", history: "史跡", food: "グルメのお店" };
   const persona = s => PERSONAS[s.persona] || null;
   // そのスポットが、性格の好きな場所か（好きな理由の言葉を返す。好きでなければnull）
   // typeOnly：場所の種類だけで判定（ホームの印・並び順用。穴場一覧で全部に印が付かないように）

@@ -49,9 +49,14 @@ const Gacha = (() => {
     street: [
       "空いている時間に、気になるお店を1軒だけ選んで入ってみよう。",
       "看板や建物のデザインで、気になったものを撮ってみよう。"
+    ],
+    food: [
+      "名物を1つだけ選んで、ゆっくり味わってみよう。",
+      "お店の創業の年や、昔の写真が飾られていないか探してみよう。",
+      "行列ができていたら無理をせず、近くの穴場を先に回ろう。営業時間はお店の情報で確かめてね。"
     ]
   };
-  const TYPE_LABEL = { temple: "お寺", shrine: "神社", museum: "美術館・資料館", nature: "景色・自然", history: "史跡", street: "通り・商店街" };
+  const TYPE_LABEL = { temple: "お寺", shrine: "神社", museum: "美術館・資料館", nature: "景色・自然", history: "史跡", street: "通り・商店街", food: "グルメ" };
 
   function data(state) {
     if (!state.gacha) state.gacha = { hist: [], favs: [], today: null };
