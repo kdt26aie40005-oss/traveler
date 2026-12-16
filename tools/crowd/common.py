@@ -149,8 +149,10 @@ class Calendar:
     年末年始（12/29〜1/3）は祝日表に入れず、ここで別に判定する"""
 
     def __init__(self, holidays):
-        # holidays：{date: 名前}。祝日表は1年ずつまとめて入れるので、入っている最後の年の12月31日までを「確かめ済み」とする
+        # holidays：{date: 名前}。祝日表は1年ずつまとめて入れるので、
+        # 入っている最初の年の1月1日から、最後の年の12月31日までを「確かめ済み」とする
         self.holidays = dict(holidays)
+        self.first = date(min(self.holidays).year, 1, 1) if self.holidays else None
         self.last = date(max(self.holidays).year, 12, 31) if self.holidays else None
 
     @classmethod
@@ -166,8 +168,8 @@ class Calendar:
         return (d.month == 12 and d.day >= 29) or (d.month == 1 and d.day <= 3)
 
     def holiday_unknown(self, d):
-        """祝日表の最後の日より後か（その日は祝日かどうか分からないので「祝日未確認」の印を付ける）"""
-        return self.last is None or d > self.last
+        """祝日表の対象期間（最初の年〜最後の年）の外か（その日は祝日かどうか分からないので「祝日未確認」の印を付ける）"""
+        return self.last is None or d < self.first or d > self.last
 
     def classify(self, d):
         """日付の分類。day_type：wd（平日）／off（土日・祝日・年末年始）。

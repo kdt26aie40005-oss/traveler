@@ -101,6 +101,22 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(sat["day_type"], "off")
         self.assertTrue(self.cal.classify(date(2028, 1, 2))["is_year_end"])
 
+    # 祝日表の対象期間（2025〜2027年）より前も「祝日未確認」
+    def test_before_table_start(self):
+        for d in (date(2024, 12, 31), date(2024, 11, 4), date(2020, 6, 1)):
+            self.assertTrue(self.cal.classify(d)["holiday_unknown"], d)
+        mon = self.cal.classify(date(2024, 11, 4))   # 実際は振替休日だが、表の外なので祝日としては扱わない
+        self.assertFalse(mon["is_holiday"])
+        self.assertEqual(mon["day_type"], "wd")
+        sun = self.cal.classify(date(2024, 12, 29))   # 土日・年末年始は表の外でも休日
+        self.assertEqual(sun["day_type"], "off")
+
+    def test_table_period_is_known(self):
+        for d in (date(2025, 1, 1), date(2025, 1, 2), date(2026, 7, 1), date(2027, 12, 31)):
+            self.assertFalse(self.cal.classify(d)["holiday_unknown"], d)
+        for d in (date(2024, 12, 31), date(2028, 1, 1)):
+            self.assertTrue(self.cal.holiday_unknown(d), d)
+
     # 11. 期限の警告（残り3か月）
     def test_expiry_warning(self):
         self.assertIsNone(self.cal.expiry_warning(date(2027, 9, 30)))

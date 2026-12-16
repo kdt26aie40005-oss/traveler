@@ -101,6 +101,33 @@ class RegionMappingTest(unittest.TestCase):
         self.assertTrue(any("how「guess」" in m for m in ms))
         self.assertTrue(any("checked_at" in m for m in ms))
 
+    def test_bad_how_is_not_counted_as_mapped(self):
+        """how が不正な行は誤りになり、対応済みにも数えない（そのスポットは未解決のまま）"""
+        before = len(run(self.ws).mapped)
+        self.add_mapping("test-park/museum,R99201,guess,2026-12-16")
+        rep = run(self.ws)
+        self.assertTrue(any("how「guess」" in m for m in messages(rep)))
+        self.assertNotIn("test-park/museum", rep.mapped)
+        self.assertIn("test-park/museum", rep.unresolved)
+        self.assertEqual(len(rep.mapped), before)
+
+    def test_bad_checked_at_is_not_counted_as_mapped(self):
+        """checked_at が空・形が違う行も同じ"""
+        before = len(run(self.ws).mapped)
+        self.add_mapping("test-park/museum,R99201,manual,", "test-park/museum,R99000,manual,2026/12/16")
+        rep = run(self.ws)
+        self.assertEqual(sum("checked_at" in m for m in messages(rep)), 2)
+        self.assertNotIn("test-park/museum", rep.mapped)
+        self.assertIn("test-park/museum", rep.unresolved)
+        self.assertEqual(len(rep.mapped), before)
+
+    def test_bad_row_does_not_add_to_mapped_spot(self):
+        """すでに対応済みのスポットに不正な行を足しても、地域の数は増えない"""
+        self.add_mapping("test-town/bigtemple,R99102,,2026-12-16")
+        rep = run(self.ws)
+        self.assertEqual(rep.mapped["test-town/bigtemple"], ["R99101"])
+        self.assertNotIn("test-town/bigtemple", rep.multi)
+
     def test_regions_file_rules(self):
         self.ws.append("crowd/regions.csv",
                        "test-town,パックのid,city,",

@@ -173,9 +173,12 @@ def check_spot_regions(rows, packs, region_ids, rep):
         elif rid not in region_ids:
             rep.err(f, line, f"region_id「{rid}」が regions.csv にありません")
             ok = False
-        _check_in(rep, f, r, "how", C.SPOT_REGION_HOW)
+        if r["how"] not in C.SPOT_REGION_HOW:
+            _check_in(rep, f, r, "how", C.SPOT_REGION_HOW)
+            ok = False
         if not C.parse_date(r["checked_at"]):
             rep.err(f, line, "checked_at は YYYY-MM-DD で書いてください（確かめた日）")
+            ok = False
         pair = (key, rid)
         if pair in seen:
             rep.err(f, line, f"同じ組（{key} と {rid}）が重複しています（{seen[pair]}行目）")
