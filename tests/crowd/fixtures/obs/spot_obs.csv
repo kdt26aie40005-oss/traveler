@@ -1,0 +1,2 @@
+obs_id,fetch_id,source_id,spot_key,match,match_score,metric,value,unit,period_start,period_end,day_type,time_band,is_event,published_at,status,note
+O-1,F-1,mock-museum,test-park/museum,alias,1.0,visitors_year,52000,人,2025-04-01,2026-03-31,all,all,0,2026-06-30,pending,

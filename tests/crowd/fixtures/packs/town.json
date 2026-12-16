@@ -1,0 +1,5 @@
+{"id": "test-town", "name": "テストの町", "version": "t1", "spots": [
+  {"id": "bigtemple", "name": "大きなお寺", "type": "temple", "famous": true, "lat": 35.0, "lng": 135.0},
+  {"id": "osm-w100", "name": "小さなお寺", "type": "temple", "famous": false, "lat": 35.001, "lng": 135.001, "src": "osm"},
+  {"id": "riverside", "name": "川沿いの道", "type": "street", "famous": false, "lat": 35.002, "lng": 135.002}
+]}

@@ -1,0 +1,7 @@
+region_id,name,level,parent_id
+R99000,テスト県,pref,
+R99101,テスト市東区,ward,R99100
+R99100,テスト市,city,R99000
+R99102,テスト市西区,ward,R99100
+R99201,テスト村,city,R99000
+A-riverside,川沿い周辺,area,R99101

@@ -1,0 +1,5 @@
+source_id,name,publisher,origin_source_id,family,url,kind,unit_level,metric,license,license_url,terms_checked_at,terms_note,update_freq,reliability,auto_fetch,status,note,data_domain,source_kind,acquisition_method,api_status,license_status,score_enabled
+mock-city-stats,模擬の市の統計,テスト市,,,https://example.invalid/stats,xlsx,region,visitors_month,要確認,,,,yearly,A,no,paused,模擬データ,crowd,official,manual,unavailable,terms_required,no
+mock-museum,模擬の博物館の年報,テスト博物館,,,https://example.invalid/museum,web,spot,visitors_year,出典の表示,,2026-12-16,模擬,yearly,A,no,active,模擬データ,crowd,official,manual,unavailable,confirmed,no
+mock-photos,模擬の写真API,テスト写真社,,,https://example.invalid/photos,api,,,要確認,,,,,,no,paused,模擬データ,photo,ugc,api,review_required,terms_required,no
+mock-places,模擬の場所API,テスト場所社,,,https://example.invalid/places,api,,,要確認,,,,,,no,paused,模擬データ,photo_review,ugc,api,review_required,terms_required,no

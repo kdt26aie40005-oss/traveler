@@ -1,0 +1,2 @@
+obs_id,fetch_id,source_id,region_id,data_domain,metric,value,unit,period_start,period_end,day_type,is_event,published_at,status,note
+G-1,F-2,mock-city-stats,R99100,crowd,visitors_month,1000,人,2025-11-01,2025-11-30,all,0,2026-08-01,approved,

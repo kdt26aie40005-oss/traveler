@@ -1,0 +1,4 @@
+{"id": "test-park", "name": "テストの公園", "version": "t1", "spots": [
+  {"id": "osm-n200", "name": "池", "type": "nature", "famous": false, "lat": 34.0, "lng": 135.5},
+  {"id": "museum", "name": "博物館", "type": "museum", "famous": false, "lat": 34.001, "lng": 135.501}
+]}
