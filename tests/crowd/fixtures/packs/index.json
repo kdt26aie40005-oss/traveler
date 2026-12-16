@@ -1,0 +1,4 @@
+{"packs": [
+  {"id": "test-town", "file": "town.json", "name": "テストの町", "version": "t1", "updated": "2026-12-16", "spots": 3},
+  {"id": "test-park", "file": "park.json", "name": "テストの公園", "version": "t1", "updated": "2026-12-16", "spots": 2}
+]}

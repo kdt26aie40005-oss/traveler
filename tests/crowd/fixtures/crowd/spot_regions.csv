@@ -1,0 +1,7 @@
+spot_key,region_id,how,checked_at
+test-town/bigtemple,R99101,manual,2026-12-16
+test-town/osm-w100,R99101,manual,2026-12-16
+test-town/riverside,R99101,manual,2026-12-16
+test-town/riverside,R99102,manual,2026-12-16
+test-town/riverside,A-riverside,manual,2026-12-16
+test-park/osm-n200,R99201,manual,2026-12-16

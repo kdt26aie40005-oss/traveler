@@ -1,0 +1,2 @@
+scale_id,type,metric,l1_max,l2_max,l3_max,l4_max,version,decided_by,decided_at,reason
+temple-day,temple,visitors_per_open_day,50,200,800,3000,0,(未定),(未定),仮の値・根拠なし

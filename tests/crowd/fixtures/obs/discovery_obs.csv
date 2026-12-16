@@ -1,0 +1,4 @@
+obs_id,fetch_id,source_id,spot_key,data_domain,metric,value,unit,period_start,period_end,published_at,observed_at,match,match_score,status,note
+D-1,F-3,mock-places,test-town/bigtemple,photo,photo_count,10,枚,,,,2027-02-01,id,1.0,pending,
+D-2,F-3,mock-places,test-town/bigtemple,review,review_count,5,件,,,,2027-02-01,id,1.0,pending,
+D-3,F-4,mock-photos,test-town/osm-w100,photo,contributor_count,3,人,,,,2027-02-01,geo,0.9,hold,

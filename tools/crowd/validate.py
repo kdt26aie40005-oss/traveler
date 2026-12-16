@@ -1,0 +1,388 @@
+# crowd/ のマスターと地域の対応付けを確かめる（開発者のPCで実行する。ファイルは書き換えない）
+#
+# 使い方（作業フォルダで）：
+#   python tools/crowd/validate.py
+#   python tools/crowd/validate.py --unresolved-out private-data/crowd/build/unresolved_regions.csv
+#       … 地域が決まっていないスポットの一覧を CSV に書き出す（Excel で開ける）
+#   python tools/crowd/validate.py --obs-dir private-data/crowd
+#       … 取り込んだデータ（spot_obs・region_obs・discovery_obs）の状態と種類も確かめる（あるものだけ）
+#
+# 結果：
+#   誤り（形の違う値・重複・鍵の取り違えなど）が1つでもあれば終了コード1。
+#   地域が決まっていないスポット（未解決）は誤りにしない。数と一覧を出して、終了コード0。
+#   祝日表の期限が近いときなどは「注意」として出す（終了コードは変えない）。
+import argparse
+import csv
+import os
+import sys
+from collections import defaultdict
+from datetime import date
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as C  # noqa: E402
+
+
+class Report:
+    def __init__(self):
+        self.errors = []      # (ファイル, 行, 文)
+        self.warnings = []
+        self.mapped = {}      # spotKey → [地域ID]
+        self.unresolved = []  # 地域が決まっていない spotKey
+        self.multi = []       # 2つ以上の地域に対応する spotKey
+
+    def err(self, f, line, msg):
+        self.errors.append((f, line, msg))
+
+    def warn(self, f, line, msg):
+        self.warnings.append((f, line, msg))
+
+
+def _load(crowd_dir, name, rep):
+    path = os.path.join(crowd_dir, name)
+    if not os.path.exists(path):
+        rep.err(name, 0, "ファイルがありません")
+        return []
+    header, rows = C.read_csv(path)
+    if header != C.COLUMNS[name]:
+        rep.err(name, 1, f"列が設計と違います（期待：{','.join(C.COLUMNS[name])}）")
+        return []
+    for r in rows:
+        if r.get("_extra"):
+            rep.err(name, r["_line"], "列が多すぎます（値の中の , は \" で囲んでください）")
+    return rows
+
+
+def _check_in(rep, f, r, col, allowed, required=True):
+    v = r[col]
+    if not v:
+        if required:
+            rep.err(f, r["_line"], f"{col} が空です")
+        return
+    if v not in allowed:
+        rep.err(f, r["_line"], f"{col}「{v}」は使えない値です（{'／'.join(sorted(allowed))}）")
+
+
+def check_sources(rows, rep):
+    f = "sources.csv"
+    ids = {}
+    for r in rows:
+        sid = r["source_id"]
+        if not C.SOURCE_ID_RE.match(sid):
+            rep.err(f, r["_line"], f"source_id「{sid}」は英小文字・数字・ハイフンで書いてください")
+        elif sid in ids:
+            rep.err(f, r["_line"], f"source_id「{sid}」が重複しています（{ids[sid]}行目）")
+        ids.setdefault(sid, r["_line"])
+    for r in rows:
+        line = r["_line"]
+        if not r["name"]:
+            rep.err(f, line, "name が空です")
+        if not r["kind"]:
+            rep.err(f, line, "kind が空です")
+        _check_in(rep, f, r, "status", C.SOURCE_STATUS)
+        _check_in(rep, f, r, "data_domain", C.SOURCE_DOMAINS)
+        _check_in(rep, f, r, "source_kind", C.SOURCE_KINDS)
+        _check_in(rep, f, r, "acquisition_method", C.ACQUISITION)
+        _check_in(rep, f, r, "api_status", C.API_STATUS)
+        _check_in(rep, f, r, "license_status", C.LICENSE_STATUS)
+        _check_in(rep, f, r, "score_enabled", C.YES_NO)
+        _check_in(rep, f, r, "auto_fetch", C.YES_NO)
+        if r["origin_source_id"]:
+            if r["origin_source_id"] == r["source_id"]:
+                rep.err(f, line, "origin_source_id に自分自身は書けません")
+            elif r["origin_source_id"] not in ids:
+                rep.err(f, line, f"origin_source_id「{r['origin_source_id']}」が sources.csv にありません")
+        if r["terms_checked_at"] and not C.parse_date(r["terms_checked_at"]):
+            rep.err(f, line, "terms_checked_at は YYYY-MM-DD で書いてください")
+        if r["data_domain"] == "crowd":
+            # 混雑の情報源は、単位・指標・信頼性が計算に要る
+            _check_in(rep, f, r, "unit_level", C.UNIT_LEVELS)
+            _check_in(rep, f, r, "reliability", C.RELIABILITY)
+            if not r["metric"]:
+                rep.err(f, line, "混雑の情報源は metric が要ります")
+            if r["score_enabled"] == "yes":
+                rep.warn(f, line, "混雑の情報源の score_enabled は外部穴場スコアにしか使わないので、yes にしても意味がありません")
+        elif r["data_domain"]:
+            _check_in(rep, f, r, "unit_level", C.UNIT_LEVELS, required=False)
+            if r["reliability"]:
+                rep.err(f, line, "reliability は混雑の情報源（data_domain=crowd）だけに書きます")
+        # 取得してよい情報源（status=active）の条件
+        if r["status"] == "active":
+            if not r["terms_checked_at"]:
+                rep.err(f, line, "status=active には、利用条件を確かめた日（terms_checked_at）が要ります")
+            if r["license_status"] != "confirmed":
+                rep.err(f, line, "status=active には license_status=confirmed が要ります")
+            if r["acquisition_method"] == "api" and r["api_status"] != "available":
+                rep.err(f, line, "API で取る情報源を status=active にするには api_status=available が要ります")
+    return {r["source_id"]: r for r in rows}
+
+
+def check_regions(rows, packs, rep):
+    f = "regions.csv"
+    ids = {}
+    for r in rows:
+        rid, line = r["region_id"], r["_line"]
+        if rid in packs.packs:
+            rep.err(f, line, f"「{rid}」は地域パックの id です。地域IDは R＋自治体コード5桁か A- で書いてください")
+        elif C.looks_like_spot_key(rid):
+            rep.err(f, line, f"「{rid}」は spotKey です。地域IDではありません")
+        elif not C.is_region_id(rid):
+            rep.err(f, line, f"region_id「{rid}」の形が違います（R＋5桁、または A-名前）")
+        if rid in ids:
+            rep.err(f, line, f"region_id「{rid}」が重複しています（{ids[rid]}行目）")
+        ids.setdefault(rid, line)
+        if not r["name"]:
+            rep.err(f, line, "name が空です")
+        _check_in(rep, f, r, "level", C.REGION_LEVELS)
+        if r["level"] == "area" and not C.AREA_ID_RE.match(rid):
+            rep.err(f, line, "level=area の地域IDは A- で始めてください")
+        if r["level"] in ("pref", "city", "ward") and not C.MUNI_ID_RE.match(rid):
+            rep.err(f, line, f"level={r['level']} の地域IDは R＋自治体コード5桁にしてください")
+    for r in rows:
+        p = r["parent_id"]
+        if p and p == r["region_id"]:
+            rep.err(f, r["_line"], "parent_id に自分自身は書けません")
+        elif p and p not in ids:
+            rep.err(f, r["_line"], f"parent_id「{p}」が regions.csv にありません")
+    return set(ids)
+
+
+def check_spot_regions(rows, packs, region_ids, rep):
+    f = "spot_regions.csv"
+    seen = {}
+    mapped = defaultdict(list)
+    for r in rows:
+        key, rid, line = r["spot_key"], r["region_id"], r["_line"]
+        ok = True
+        if C.is_region_id(key):
+            rep.err(f, line, f"spot_key の欄に地域ID「{key}」が入っています（取り違え）")
+            ok = False
+        else:
+            why = packs.check_spot_key(key)
+            if why:
+                rep.err(f, line, f"spot_key「{key}」：{why}")
+                ok = False
+        if rid in packs.packs:
+            rep.err(f, line, f"region_id の欄に地域パックの id「{rid}」が入っています（混同）")
+            ok = False
+        elif C.looks_like_spot_key(rid):
+            rep.err(f, line, f"region_id の欄に spotKey「{rid}」が入っています（取り違え）")
+            ok = False
+        elif not C.is_region_id(rid):
+            rep.err(f, line, f"region_id「{rid}」の形が違います（R＋5桁、または A-名前）")
+            ok = False
+        elif rid not in region_ids:
+            rep.err(f, line, f"region_id「{rid}」が regions.csv にありません")
+            ok = False
+        if r["how"] not in C.SPOT_REGION_HOW:
+            _check_in(rep, f, r, "how", C.SPOT_REGION_HOW)
+            ok = False
+        if not C.parse_date(r["checked_at"]):
+            rep.err(f, line, "checked_at は YYYY-MM-DD で書いてください（確かめた日）")
+            ok = False
+        pair = (key, rid)
+        if pair in seen:
+            rep.err(f, line, f"同じ組（{key} と {rid}）が重複しています（{seen[pair]}行目）")
+            ok = False
+        seen.setdefault(pair, line)
+        if ok:
+            mapped[key].append(rid)
+    rep.mapped = dict(mapped)
+    rep.unresolved = [k for k in packs.all_spot_keys() if k not in mapped]
+    rep.multi = [k for k, v in mapped.items() if len(v) > 1]
+
+
+def check_aliases(rows, packs, sources, rep):
+    f = "aliases.csv"
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        if r["source_id"] not in sources:
+            rep.err(f, line, f"source_id「{r['source_id']}」が sources.csv にありません")
+        if not r["raw_name"]:
+            rep.err(f, line, "raw_name が空です")
+        if r["spot_key"] != "ignore":
+            why = packs.check_spot_key(r["spot_key"])
+            if why:
+                rep.err(f, line, f"spot_key「{r['spot_key']}」：{why}（使わない名前は ignore と書きます）")
+        k = (r["source_id"], r["raw_name"])
+        if k in seen:
+            rep.err(f, line, f"同じ情報源・同じ名前が重複しています（{seen[k]}行目）")
+        seen.setdefault(k, line)
+
+
+def check_events(rows, packs, region_ids, rep):
+    f = "events.csv"
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        if not r["event_id"]:
+            rep.err(f, line, "event_id が空です")
+        elif r["event_id"] in seen:
+            rep.err(f, line, f"event_id「{r['event_id']}」が重複しています（{seen[r['event_id']]}行目）")
+        seen.setdefault(r["event_id"], line)
+        if not r["name"]:
+            rep.err(f, line, "name が空です")
+        s, e = C.parse_date(r["start"]), C.parse_date(r["end"])
+        if not s or not e:
+            rep.err(f, line, "start・end は YYYY-MM-DD で書いてください")
+        elif s > e:
+            rep.err(f, line, "start が end より後です")
+        # 1行に spotKey と地域IDの両方は持たない（③）
+        if bool(r["spot_key"]) == bool(r["region_id"]):
+            rep.err(f, line, "spot_key と region_id は、どちらか片方だけを書きます")
+        if r["spot_key"]:
+            why = packs.check_spot_key(r["spot_key"])
+            if why:
+                rep.err(f, line, f"spot_key「{r['spot_key']}」：{why}")
+        if r["region_id"] and r["region_id"] not in region_ids:
+            rep.err(f, line, f"region_id「{r['region_id']}」が regions.csv にありません")
+
+
+def check_scales(rows, rep):
+    f = "scales.csv"
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        if not r["scale_id"]:
+            rep.err(f, line, "scale_id が空です")
+        try:
+            v = int(r["version"])
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            rep.err(f, line, "version は0以上の整数で書いてください")
+            v = None
+        k = (r["scale_id"], v)
+        if k in seen:
+            rep.err(f, line, f"同じ scale_id と version が重複しています（{seen[k]}行目）")
+        seen.setdefault(k, line)
+        try:
+            ls = [float(r[c]) for c in ("l1_max", "l2_max", "l3_max", "l4_max")]
+            if any(b <= a for a, b in zip(ls, ls[1:])) or ls[0] < 0:
+                rep.err(f, line, "l1_max〜l4_max は小さい順に並べてください")
+        except ValueError:
+            rep.err(f, line, "l1_max〜l4_max は数で書いてください")
+
+
+def check_holidays(rows, rep, today):
+    f = "holidays.csv"
+    prev = None
+    days = {}
+    for r in rows:
+        d = C.parse_date(r["date"])
+        if not d:
+            rep.err(f, r["_line"], "date は YYYY-MM-DD で書いてください")
+            continue
+        if d in days:
+            rep.err(f, r["_line"], f"{d} が重複しています")
+        elif prev and d < prev:
+            rep.err(f, r["_line"], "日付の古い順に並べてください")
+        if not r["name"]:
+            rep.err(f, r["_line"], "name が空です")
+        days[d] = r["name"]
+        prev = d
+    # 1年ずつまとめて入れる約束なので、途中の年が抜けていないか（毎年の元日があるか）を確かめる
+    if days:
+        for y in range(min(days).year, max(days).year + 1):
+            if date(y, 1, 1) not in days:
+                rep.err(f, 0, f"{y}年の祝日が入っていません（元日がない）。祝日表は1年ずつまとめて入れてください")
+    w = C.Calendar(days).expiry_warning(today)
+    if w:
+        rep.warn(f, 0, w)
+
+
+def check_obs(obs_dir, packs, sources, region_ids, rep):
+    """取り込んだデータ（段階3以降で作られる）。ファイルがなければ何もしない"""
+    for name, key_col, no_col in (("spot_obs.csv", "spot_key", "region_id"),
+                                  ("region_obs.csv", "region_id", "spot_key"),
+                                  ("discovery_obs.csv", "spot_key", "region_id")):
+        path = os.path.join(obs_dir, name)
+        if not os.path.exists(path):
+            continue
+        header, rows = C.read_csv(path)
+        if no_col in header:
+            rep.err(name, 1, f"{name} に {no_col} の列は持たせません（スポットと地域を混ぜないため）")
+        for r in rows:
+            line = r["_line"]
+            _check_in(rep, name, r, "status", C.ROW_STATUS)
+            src = sources.get(r.get("source_id", ""))
+            if not src:
+                rep.err(name, line, f"source_id「{r.get('source_id', '')}」が sources.csv にありません")
+                continue
+            # spot_obs は混雑の数字だけ。ほかの2つは行ごとに data_domain を持つ
+            row_domain = r.get("data_domain") or ("crowd" if name == "spot_obs.csv" else "")
+            if not C.row_domain_ok(src["data_domain"], row_domain):
+                rep.err(name, line, f"data_domain「{row_domain}」が情報源の「{src['data_domain']}」と合いません")
+            k = r.get(key_col, "")
+            if key_col == "spot_key":
+                why = packs.check_spot_key(k)
+                if why:
+                    rep.err(name, line, f"spot_key「{k}」：{why}")
+            elif k not in region_ids:
+                rep.err(name, line, f"region_id「{k}」が regions.csv にありません")
+
+
+def validate(crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, obs_dir=None, today=None):
+    rep = Report()
+    packs = C.Packs(packs_dir)
+    for pid, p in packs.packs.items():
+        if p["pack_id_in_file"] != pid:
+            rep.err("data/packs/" + p["file"], 0, f"index.json の id「{pid}」とファイルの id が違います")
+    rows = {name: _load(crowd_dir, name, rep) for name in C.COLUMNS}
+    sources = check_sources(rows["sources.csv"], rep)
+    region_ids = check_regions(rows["regions.csv"], packs, rep)
+    check_spot_regions(rows["spot_regions.csv"], packs, region_ids, rep)
+    check_aliases(rows["aliases.csv"], packs, sources, rep)
+    check_events(rows["events.csv"], packs, region_ids, rep)
+    check_scales(rows["scales.csv"], rep)
+    check_holidays(rows["holidays.csv"], rep, today or date.today())
+    if obs_dir:
+        check_obs(obs_dir, packs, sources, region_ids, rep)
+    rep.packs = packs
+    return rep
+
+
+def write_unresolved(rep, path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:   # BOM 付き：Excel で文字化けしない
+        w = csv.writer(f)
+        w.writerow(["spot_key", "pack", "name", "type", "famous", "lat", "lng"])
+        for k in rep.unresolved:
+            s = rep.packs.spot(k)
+            w.writerow([k, k.split("/", 1)[0], s.get("name", ""), s.get("type", ""),
+                        "yes" if s.get("famous") else "no", s.get("lat", ""), s.get("lng", "")])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="crowd/ のマスターと地域の対応付けを確かめる")
+    ap.add_argument("--unresolved-out", help="地域が決まっていないスポットの一覧を書き出す CSV")
+    ap.add_argument("--obs-dir", help="取り込んだデータのフォルダ（例：private-data/crowd）")
+    ap.add_argument("--crowd-dir", default=C.CROWD_DIR, help=argparse.SUPPRESS)   # テスト用
+    ap.add_argument("--packs-dir", default=C.PACKS_DIR, help=argparse.SUPPRESS)   # テスト用
+    a = ap.parse_args(argv)
+    rep = validate(crowd_dir=a.crowd_dir, packs_dir=a.packs_dir, obs_dir=a.obs_dir)
+
+    for f, line, msg in rep.errors:
+        print(f"誤り  {f}{f' {line}行目' if line else ''}：{msg}")
+    for f, line, msg in rep.warnings:
+        print(f"注意  {f}{f' {line}行目' if line else ''}：{msg}")
+
+    total = len(rep.packs.all_spot_keys())
+    print()
+    print(f"地域の対応付け：全{total}か所のうち、対応済み {len(rep.mapped)}・"
+          f"2つ以上の地域 {len(rep.multi)}・未解決 {len(rep.unresolved)}")
+    per = defaultdict(lambda: [0, 0])
+    for k in rep.packs.all_spot_keys():
+        per[k.split("/", 1)[0]][0 if k in rep.mapped else 1] += 1
+    for pid, (m, u) in per.items():
+        print(f"  {pid}：対応済み {m}・未解決 {u}")
+    if a.unresolved_out:
+        write_unresolved(rep, a.unresolved_out)
+        print(f"未解決の一覧：{a.unresolved_out}")
+    print()
+    print(f"誤り {len(rep.errors)}件・注意 {len(rep.warnings)}件")
+    return 1 if rep.errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
