@@ -15,31 +15,25 @@
 #   - reviews.csv（承認の記録）も同じ処理の中で後ろに足す
 #   - 変えるファイルはすべて、書き換える前に backup/<日時>/ に写し、作業の記録（manifest.json）を残す
 #   - 全部の置き換えが成功しなければ、すべてのファイルを写しから戻す（一部だけ変わった状態を残さない）
-#   - 処理のあいだは .apply.lock を置き、ほかのスクリプト（fetch・normalize・check・match・sources_status・
+#   - 処理のあいだ（表を読む前から）は .apply.lock を置き、ほかのスクリプト（fetch・check・match・sources_status・
 #     init_store・review --make・validate の取り込みデータの点検）は止まる
 #   - 電源が切れたなどで .apply.lock が残ったら、--recover が作業の記録にある対象ファイルだけを、
-#     保存先の中だけで元に戻す
+#     保存先の中だけで元に戻す（取得 fetch.py の途中で止まったときも同じ。仕組みは txn.py）
 import argparse
-import json
 import os
-import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import check as K  # noqa: E402
 import match as M  # noqa: E402
+import txn as T  # noqa: E402
 
 SHEET_COLUMNS = ["target_type", "target_id", "source_id", "target", "data_domain", "metric", "value", "unit",
                  "period_start", "period_end", "match", "match_score", "status_now", "flags", "suggest", "reference",
                  "source_url", "note", "decision", "reason"]
-REVIEWS = "reviews.csv"
-TXN_FILES = set(C.BODY_FILES) | {REVIEWS}   # --apply が書いてよい・--recover が戻してよいファイル（これだけ）
+REVIEWS = T.REVIEWS
 DECISIONS = {"approve": "approved", "reject": "rejected", "hold": "hold"}
-
-# テストで差し替える所（失敗や強制終了を作るため）
-_replace = os.replace
-_ROLLBACK = True
 
 
 class ReviewError(Exception):
@@ -58,7 +52,7 @@ def make(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR):
             fl = flags.get(r["obs_id"], [])
             names = [f["flag"] for f in fl]
             suggest = ""
-            if any(n.startswith(("old_reject", "duplicate")) for n in names):
+            if any(n.startswith(("no_fetch_log", "old_reject", "duplicate")) for n in names):
                 suggest = "reject"
             elif any(n.startswith(("unmatched", "source_not_usable", "hold")) for n in names):
                 suggest = "hold"
@@ -99,6 +93,9 @@ def _plan(sheet, store, crowd_dir, packs_dir, by):
     main = {n: C.read_store_csv(C.store_file(store, n), C.STORE_COLUMNS[n]) for n in C.BODY_FILES}
     staging = {n: C.read_store_csv(C.staging_file(store, n), C.STORE_COLUMNS[n]) for n in C.BODY_FILES}
     reviews = C.read_store_csv(C.store_file(store, REVIEWS), C.STORE_COLUMNS[REVIEWS])
+    # 取得の記録（result=ok）がある取得。記録のない取得の行は、承認・結び直しをさせない（却下・保留だけ）
+    logged = {r["fetch_id"] for r in C.read_store_csv(C.store_file(store, T.LOG), C.STORE_COLUMNS[T.LOG])
+              if r["result"] == "ok"}
     for n in main:
         main[n] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in main[n]]
     new = {n: [dict(r) for r in main[n]] for n in main}
@@ -132,6 +129,10 @@ def _plan(sheet, store, crowd_dir, packs_dir, by):
         why = C.check_store_for_source(store, sid)
         if why:
             errors.append(f"{line}行目：{why}")
+            continue
+        if (dec == "approve" or dec.startswith("rematch:")) and cur.get("fetch_id") not in logged:
+            errors.append(f"{line}行目：{oid} は取得の記録（fetch_log.csv）がない取得の行なので、"
+                          "承認・結び直しはできません（reject か hold にしてください）")
             continue
         before = cur["status"]
         row = dict(cur)
@@ -210,19 +211,7 @@ def check_preserved(name, old_rows, new_rows, changes):
     return None
 
 
-# ---------------------------------------------------------------- 1つの処理として書き換える
-def _fsync_write(path, data):
-    with open(path, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-
-
-def _sha(data):
-    import hashlib
-    return hashlib.sha256(data).hexdigest()
-
-
+# ---------------------------------------------------------------- 1つの処理として書き換える（txn.py）
 def _file_bytes(path, name, rows):
     """行のリストを、元のファイルと同じ書き方（BOM のありなし）でバイト列にする"""
     bom = True
@@ -233,130 +222,21 @@ def _file_bytes(path, name, rows):
     return (b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8")
 
 
-def _write_manifest(bdir, manifest):
-    _fsync_write(os.path.join(bdir, "manifest.json"), json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8"))
-
-
 def commit(store, contents):
-    """contents：{ファイル名: 新しい中身のバイト列}。すべて置き換えるか、すべて元に戻す"""
-    for name in contents:
-        if name not in TXN_FILES:
-            raise C.StoreError(f"{name} は承認の処理で書いてよいファイルではありません")
-    lock = C.lock_path(store)
-    stamp = C.now().strftime("%Y%m%d-%H%M%S")
-    bname = None
-    for n in range(1, 1000):
-        cand = f"{stamp}-apply{n:02d}"
-        if not os.path.exists(os.path.join(store, "backup", cand)):
-            bname = cand
-            break
-    try:
-        with open(lock, "x", encoding="utf-8") as f:   # 鍵：あれば失敗する
-            f.write(bname)
-    except FileExistsError:
-        C.assert_unlocked(store)
-    bdir = os.path.join(store, "backup", bname)
-    manifest = None
-    try:
-        os.makedirs(bdir)
-        files = []
-        for name, data in contents.items():
-            target = C.store_file(store, name)
-            existed = os.path.exists(target)
-            before = C.sha256_file(target) if existed else ""
-            _fsync_write(target + ".new", data)
-            if existed:
-                shutil.copyfile(target, os.path.join(bdir, name))
-                if C.sha256_file(os.path.join(bdir, name)) != before:
-                    raise C.StoreError(f"{name} の写しが元と違います")
-            files.append({"name": name, "existed": existed, "before": before, "after": _sha(data)})
-        manifest = {"state": "準備済み", "files": files}
-        _write_manifest(bdir, manifest)
-        manifest["state"] = "置き換え中"
-        _write_manifest(bdir, manifest)
-        for f in files:
-            _replace(C.store_file(store, f["name"]) + ".new", C.store_file(store, f["name"]))
-        for f in files:
-            if C.sha256_file(C.store_file(store, f["name"])) != f["after"]:
-                raise C.StoreError(f"{f['name']} が予定の中身になっていません")
-        manifest["state"] = "完了"
-        _write_manifest(bdir, manifest)
-        os.remove(lock)
-        return bdir
-    except BaseException:
-        if not _ROLLBACK:
-            raise   # テストで「強制終了」を作るとき：戻さずに止める（鍵と作業の記録が残る）
-        if manifest and manifest["state"] == "置き換え中":
-            _restore(store, bdir, manifest)
-        for name in contents:
-            p = C.store_file(store, name) + ".new"
-            if os.path.exists(p):
-                os.remove(p)
-        if os.path.exists(lock):
-            os.remove(lock)
-        raise
+    """前の形の呼び方（テストなどから）。印を置いて1つの処理として書き換え、印を外す"""
+    with T.Held(store, "apply") as t:
+        return t.commit(contents)
 
 
-def _restore(store, bdir, manifest):
-    """作業の記録にある対象ファイルだけを、写しから元に戻す（保存先の中だけ）"""
-    problems = []
-    for f in manifest["files"]:
-        name = f["name"]
-        if name not in TXN_FILES or os.path.basename(name) != name:
-            raise C.StoreError(f"作業の記録に、戻してよくないファイル名があります：{name}")
-        target = C.store_file(store, name)
-        if f["existed"]:
-            src = os.path.join(bdir, name)
-            tmp = target + ".recover"
-            shutil.copyfile(src, tmp)
-            os.replace(tmp, target)
-            if C.sha256_file(target) != f["before"]:
-                problems.append(name)
-        elif os.path.exists(target):
-            os.remove(target)   # 処理の前にはなかったファイル：作られた物を片付けて「ない」に戻す
-        if os.path.exists(target + ".new"):
-            os.remove(target + ".new")
-    manifest["state"] = "戻した"
-    _write_manifest(bdir, manifest)
-    if problems:
-        raise C.StoreError("元に戻したのに中身が合いません：" + "、".join(problems))
-
-
-def recover(store=C.STORE_DIR):
-    """.apply.lock が残っているときに、作業の記録を見て元に戻す。何回動かしても同じ結果になる"""
-    lock = C.lock_path(store)
-    if not os.path.exists(lock):
-        return "復旧の必要はありません（承認の途中の印はありません）"
-    with open(lock, encoding="utf-8") as fh:
-        bname = fh.read().strip()
-    backup_root = os.path.normcase(os.path.abspath(os.path.join(store, "backup")))
-    bdir = os.path.abspath(os.path.join(store, "backup", bname))
-    if not bname or os.path.basename(bname) != bname or not os.path.normcase(bdir).startswith(backup_root + os.sep):
-        raise C.StoreError(f"承認の途中の印の中身が正しくありません：{bname!r}。手で確かめてください")
-    mpath = os.path.join(bdir, "manifest.json")
-    if not os.path.exists(mpath):
-        # 作業の記録を書く前に止まった：本体のファイルはまだ置き換えていない
-        for name in TXN_FILES:
-            p = C.store_file(store, name) + ".new"
-            if os.path.exists(p):
-                os.remove(p)
-        os.remove(lock)
-        return "置き換えの前に止まっていました。本体のファイルは変わっていません"
-    with open(mpath, encoding="utf-8") as fh:
-        manifest = json.load(fh)
-    if manifest["state"] == "完了":
-        os.remove(lock)
-        return "承認は最後まで終わっていました。印だけを片付けました"
-    if manifest["state"] == "戻した":
-        os.remove(lock)
-        return "すでに元に戻してありました。印だけを片付けました"
-    _restore(store, bdir, manifest)
-    os.remove(lock)
-    return f"元に戻しました（写し：{os.path.relpath(bdir, store)}）"
-
+recover = T.recover
 
 def apply(sheet, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, by=""):
     C.assert_store_ready(store)
+    with T.Held(store, "apply") as t:   # 表を読む前に印を置く（読んでいるあいだに取得が割り込まないように）
+        return _apply(t, sheet, store, crowd_dir, packs_dir, by)
+
+
+def _apply(t, sheet, store, crowd_dir, packs_dir, by):
     main, new, changes, reviews, new_reviews, added = _plan(sheet, store, crowd_dir, packs_dir, by)
     # 保存しない列（2026-12-20 の方針）に値がある行は、本体にも写し（backup）にも入れない
     for name, cols in C.NEVER_STORE.items():
@@ -378,7 +258,7 @@ def apply(sheet, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR
         if new[name] != main[name]:
             contents[name] = _file_bytes(C.store_file(store, name), name, new[name])
     contents[REVIEWS] = _file_bytes(C.store_file(store, REVIEWS), REVIEWS, new_reviews)
-    bdir = commit(store, contents)
+    bdir = t.commit(contents)
     return added, bdir
 
 

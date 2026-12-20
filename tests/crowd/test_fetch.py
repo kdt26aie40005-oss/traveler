@@ -45,6 +45,30 @@ class TestFetch(unittest.TestCase):
         self.assertEqual([(r["fetch_id"], r["raw_path"]) for r in log], [("F20270301-001", "")])
         self.ws.assert_no_private_data(self)
 
+    def test_row_count_columns(self):
+        # rows_spot＝spot_obs の行数、rows_discovery＝discovery_obs の行数。結べない行もそれぞれ別の列
+        self.ws.activate("mock-museum", "mock-photos", "mock-places")
+        rows = {}
+        for sid, name in (("mock-museum", "museum.csv"), ("mock-photos", "photos.csv"), ("mock-places", "places.csv")):
+            rows[sid] = self.go(sid, name)
+        cols = ("rows_spot", "rows_region", "rows_unmatched", "rows_discovery", "rows_unmatched_discovery")
+        got = {sid: tuple(r[c] for c in cols) for sid, r in rows.items()}
+        self.assertEqual(got["mock-museum"], ("5", "0", "1", "0", "0"))
+        self.assertEqual(got["mock-photos"], ("0", "0", "0", "10", "1"))
+        self.assertEqual(got["mock-places"], ("0", "0", "0", "3", "1"))
+        log = {r["source_id"]: r for r in self.ws.rows("fetch_log.csv")}
+        self.assertEqual(tuple(log["mock-photos"][c] for c in cols), got["mock-photos"])
+        self.assertEqual(C.STORE_COLUMNS["fetch_log.csv"][9:14], list(cols))   # rows_unmatched のすぐ後ろ
+
+    def test_old_fetch_log_header_stops(self):
+        old = ["fetch_id", "source_id", "fetched_at", "method", "url", "raw_path", "sha256", "bytes", "parser",
+               "rows_spot", "rows_region", "rows_unmatched", "result", "by", "note"]
+        self.ws.write(os.path.join("store-mock", "fetch_log.csv"), ",".join(old))
+        before = helpers.snapshot(self.ws.store)
+        with self.assertRaises(C.StoreError):
+            self.go("mock-museum", "museum.csv")
+        self.assertEqual(helpers.snapshot(self.ws.store), before)   # 印も残らない
+
     def test_same_file_is_duplicate_by_sha256(self):
         self.go("mock-museum", "museum.csv")
         staged = self.ws.rows(os.path.join("staging", "spot_obs.csv"))

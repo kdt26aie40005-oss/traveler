@@ -10,6 +10,7 @@ import check
 import fetch
 import match as M
 import review
+import txn
 import validate
 
 
@@ -33,8 +34,8 @@ class Base(unittest.TestCase):
         self.inputs_before = tree_state(helpers.IMPORT)
 
     def tearDown(self):
-        review._replace = os.replace
-        review._ROLLBACK = True
+        txn._replace = os.replace
+        txn._ROLLBACK = True
         self.ws.cleanup()
         # 受け取ったファイル（保存先の外）は、どのテストでも変えず、消さない
         self.assertEqual(tree_state(helpers.IMPORT), self.inputs_before)
@@ -88,7 +89,7 @@ class TestWholeFlow(Base):
                       if r["metric"] == "photo_count" and r["spot_key"] == "test-town/osm-w100")
         review.apply(self.sheet({"O-000002": "approve", photo2: "approve"}), self.store, self.ws.crowd,
                      self.ws.packs, by="管理者")
-        backups = os.listdir(os.path.join(self.store, "backup"))
+        backups = [d for d in os.listdir(os.path.join(self.store, "backup")) if "-apply" in d]
         self.assertEqual(len(backups), 2)
         self.assertTrue(os.path.exists(os.path.join(self.store, "backup", sorted(backups)[1],
                                                     "discovery_source_details.csv")))
@@ -137,7 +138,7 @@ class TestChecker(Base):
 
 
 class TestWriteGuard(Base):
-    """staging に書く直前の確かめ（normalize.write）。普段の流れでは保存しない列はいつも空なので、
+    """staging に書く中身を作る前の確かめ（normalize.prepare）。普段の流れでは保存しない列はいつも空なので、
     わざと値を入れた行を渡して、何も書かずに止まることを確かめる"""
 
     def test_write_refuses_filled_columns(self):
@@ -156,7 +157,7 @@ class TestWriteGuard(Base):
                     plan["rows"][name] = [row]
                     before = helpers.snapshot(self.store)
                     with self.assertRaises(C.StoreError):
-                        normalize.write(self.store, plan)
+                        normalize.prepare(self.store, plan)
                     self.assertEqual(helpers.snapshot(self.store), before)   # 1つのファイルにも書かない
                     self.ws.assert_no_private_data(self)
 
@@ -208,7 +209,7 @@ class TestValidate(Base):
             review.apply(sheet, self.store, self.ws.crowd, self.ws.packs)
         after = {k: v for k, v in helpers.snapshot(self.store).items() if "review_sheets" not in k}
         self.assertEqual(after, before)
-        self.assertEqual(os.listdir(os.path.join(self.store, "backup")), [])
+        self.assertEqual([d for d in os.listdir(os.path.join(self.store, "backup")) if "-apply" in d], [])
 
     def test_leftover_tmp_is_warning(self):
         os.makedirs(os.path.join(self.store, "tmp"))
@@ -287,32 +288,6 @@ class TestFailures(Base):
         self.assertEqual(self.ws.rows(os.path.join("staging", "discovery_obs.csv")), [])
         self.ws.assert_no_private_data(self)
 
-    def test_crash_between_staging_and_log(self):
-        orig = C.append_rows
-
-        def crash(path, columns, rows):
-            if path.endswith("fetch_log.csv"):
-                raise SystemExit("強制終了")
-            return orig(path, columns, rows)
-        C.append_rows = crash
-        try:
-            with self.assertRaises(SystemExit):
-                self.go("mock-museum", "museum.csv")
-        finally:
-            C.append_rows = orig
-        staged = self.ws.rows(os.path.join("staging", "spot_obs.csv"))
-        self.assertEqual({r["fetch_id"] for r in staged}, {"F20270301-001"})
-        self.assertEqual(self.ws.rows("fetch_log.csv"), [])
-        # 同じファイルをもう一度：記録がないので取り込めるが、取得の id は重ならない
-        row = self.go("mock-museum", "museum.csv")
-        self.assertEqual((row["result"], row["fetch_id"]), ("ok", "F20270301-002"))
-        flags = {}
-        for r in check.run(self.store, self.ws.crowd):
-            flags.setdefault(r["obs_id"], []).append(r["flag"].split(":", 1)[0])
-        self.assertIn("no_fetch_log", flags["O-000001"])
-        self.assertIn("duplicate", flags["O-000006"])      # 2回目の行は1回目の行の重複として知らせる
-        self.ws.assert_no_private_data(self)
-
     def test_failed_apply_leaves_nothing_private(self):
         self.load_all()
         photo = next(r["obs_id"] for r in self.ws.rows(os.path.join("staging", "discovery_obs.csv"))
@@ -325,7 +300,7 @@ class TestFailures(Base):
             if count["n"] == 2:
                 raise OSError("わざと失敗")
             os.replace(src, dst)
-        review._replace = flaky
+        txn._replace = flaky
         with self.assertRaises(OSError):
             review.apply(sheet, self.store, self.ws.crowd, self.ws.packs)
         self.ws.assert_no_private_data(self)

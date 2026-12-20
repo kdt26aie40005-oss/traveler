@@ -16,9 +16,9 @@
 #     sha256 は中身を戻せない値なので、二重取り込みを防ぐために記録に残す
 #   - 受け取ったファイル（保存先の外）は、消さず、書き換えない。要らなくなったら利用者が消す
 #   - 最初に、前に強制終了して残った一時ファイル（保存先の tmp/）を消す
-#   - 承認の途中の印（.apply.lock）があれば何もしない
-#   - 書く順番：staging/ → fetch_log.csv。間で止まったときは、staging に記録のない取得の行が残る
-#     （check.py が no_fetch_log の印を付ける。次の取得の id は重ならない）
+#   - 処理の最初に印（.apply.lock）を置き、終わったら外す。印がすでにあれば何もしない（同時に2つ動かせない）
+#   - staging の各ファイルと fetch_log.csv は、承認と同じ仕組み（txn.py）で1つの処理として書き換える。
+#     途中で失敗したら全部元に戻る。強制終了で印が残ったら review.py --recover で戻す
 import argparse
 import os
 import sys
@@ -28,6 +28,7 @@ import common as C  # noqa: E402
 import adapters  # noqa: E402
 import match as M  # noqa: E402
 import normalize  # noqa: E402
+import txn as T  # noqa: E402
 
 LOG = "fetch_log.csv"
 
@@ -48,25 +49,32 @@ def next_fetch_id(ids, t):
 
 def fetch(source_id, file, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, by=""):
     """取得を1回行い、fetch_log.csv に足した行（辞書。ok のときは "counts" に足した行の数）を返す。
-    保存先の決まりに合わないときは StoreError（何も書かない）"""
+    保存先の決まりに合わないときは StoreError（何も書かない）。
+    処理のあいだは印（.apply.lock）を置き、staging と fetch_log は1つの処理（txn.py）で書き換える"""
     C.assert_store_ready(store)
     why = C.check_store_for_source(store, source_id)
     if why:
         raise C.StoreError(why)
+    with T.Held(store, "fetch") as t:
+        return _fetch(t, source_id, file, store, crowd_dir, packs_dir, by)
+
+
+def _fetch(t, source_id, file, store, crowd_dir, packs_dir, by):
     C.clean_tmp(store)
     sources = C.load_sources(crowd_dir)
     src = sources.get(source_id)
     log_path = C.store_file(store, LOG)
     log_rows = C.read_store_csv(log_path, C.STORE_COLUMNS[LOG])
-    t = C.now()
-    fid = next_fetch_id(used_fetch_ids(store, log_rows), t)
-    row = {"fetch_id": fid, "source_id": source_id, "fetched_at": t.isoformat(),
+    now = C.now()
+    fid = next_fetch_id(used_fetch_ids(store, log_rows), now)
+    row = {"fetch_id": fid, "source_id": source_id, "fetched_at": now.isoformat(),
            "method": "mock" if C.is_mock_source(source_id) else "manual",
            "url": (src or {}).get("url", ""), "raw_path": "", "by": by}
 
-    def log(**kw):
+    def log_only(**kw):
+        """記録の1行だけを書く（断った・重複・エラー）。ファイル1つだけなので写し（backup）は作らない"""
         row.update(kw)
-        C.append_rows(log_path, C.STORE_COLUMNS[LOG], [row])
+        t.replace_one(LOG, C.appended_bytes(log_path, C.STORE_COLUMNS[LOG], [row]))
         return row
 
     problem = C.fetch_problem(src, store)
@@ -76,34 +84,37 @@ def fetch(source_id, file, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C
     if not problem and not os.path.isfile(file):
         problem = "指定したファイルがありません"
     if problem:
-        return log(result="refused", note=problem)
+        return log_only(result="refused", note=problem)
 
     sha = C.sha256_file(file)
     row.update(sha256=sha, bytes=str(os.path.getsize(file)), parser=parser)
     same = [r for r in log_rows if r["source_id"] == source_id and r["sha256"] == sha and r["result"] == "ok"]
     if same:
-        return log(result="duplicate", note=f"前回（{same[-1]['fetch_id']}）と同じファイルです。その先の処理はしません")
+        return log_only(result="duplicate", note=f"前回（{same[-1]['fetch_id']}）と同じファイルです。その先の処理はしません")
 
     try:
         recs = adapters.get(parser).parse(file)   # 受け取ったファイルを直接読む（写さない）
     except adapters.AdapterError as e:
-        return log(result="error", note=str(e))
+        return log_only(result="error", note=str(e))
     try:
         plan = normalize.build(fid, src, recs, store, crowd_dir, packs_dir)
+        contents, counts = normalize.prepare(store, plan)
     except C.StoreError:
         raise
     except Exception as e:   # 思わぬ誤り：staging には何も書いていない。元の値が入りうるので、誤りの種類だけを残す
-        log(result="error", note=f"形をそろえる途中で止まりました（{e.__class__.__name__}）。staging には何も書いていません")
+        log_only(result="error", note=f"形をそろえる途中で止まりました（{e.__class__.__name__}）。staging には何も書いていません")
         raise
     finally:
         del recs   # 読んだ行（投稿者・位置などを含む）は、ここで手放す
-    counts = normalize.write(store, plan)
-    log(result="ok", rows_spot=str(counts["spot"] + counts["discovery"]), rows_region=str(counts["region"]),
-        rows_unmatched=str(counts["unmatched"]))
+    # 行数の列（docs/crowd-import.md）：スポットの統計と、写真・口コミ・公式を分けて数える
+    row.update(result="ok", rows_spot=str(counts["spot"]), rows_region=str(counts["region"]),
+               rows_unmatched=str(counts["unmatched_spot"]), rows_discovery=str(counts["discovery"]),
+               rows_unmatched_discovery=str(counts["unmatched_discovery"]))
+    contents[LOG] = C.appended_bytes(log_path, C.STORE_COLUMNS[LOG], [row])
+    t.commit(contents)   # staging の各ファイルと fetch_log を、全部置き換えるか、全部元に戻す
     M.write_unmatched(store)
     row["counts"] = counts
     return row
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="手元のファイルを読み、形をそろえて staging/ に足す（原本は保存しない。ネットには接続しない）")
@@ -117,7 +128,7 @@ def main(argv=None):
     try:
         row = fetch(a.source_id, a.file, store=a.store, crowd_dir=a.crowd_dir, packs_dir=a.packs_dir, by=a.by)
     except C.StoreError as e:
-        print(f"止めました（何も書いていません）：{e}")
+        print(f"止めました（ファイルは変わっていません）：{e}")
         return 1
     print(f"{row['fetch_id']}：{row['result']}{'（' + row['note'] + '）' if row.get('note') else ''}")
     if row["result"] == "ok":

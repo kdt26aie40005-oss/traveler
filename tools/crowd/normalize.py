@@ -198,22 +198,30 @@ def build(fetch_id, src, recs, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_d
     return {"rows": out, "skipped": skipped}
 
 
-def write(store, plan):
-    """build() の結果を staging/ に足す。足した数を返す"""
+def prepare(store, plan):
+    """build() の結果を staging/ の各ファイルの後ろに足した「新しい中身」を作る（ファイルには書かない）。
+    書き込みは fetch.py が、fetch_log と合わせて1つの処理（txn.py）で行う。
+    ({名前: 新しい中身のバイト列}, 足した数) を返す"""
     out = plan["rows"]
-    # 先にすべてのファイルを確かめてから書く（途中のファイルだけ書かれた状態を作らない）
+    # 先にすべてのファイルを確かめる（保存しない列に値があれば、何も作らずに止める）
     for name in C.BODY_FILES:
         for col in C.NEVER_STORE.get(name, ()):
             if any(r.get(col) for r in out[name]):
                 raise C.StoreError(f"{name} の {col} は保存しない列です。何も書かずに止めます")
+    contents = {}
     for name in C.BODY_FILES:
-        C.append_rows(C.staging_file(store, name), C.STORE_COLUMNS[name], out[name])
-    C.append_rows(C.staging_file(store, "skipped.csv"), C.STAGING_EXTRA["skipped.csv"], plan["skipped"])
-    return {"spot": len(out["spot_obs.csv"]), "region": len(out["region_obs.csv"]),
-            "discovery": len(out["discovery_obs.csv"]), "details": len(out["discovery_source_details.csv"]),
-            "skipped": len(plan["skipped"]),
-            "unmatched": sum(1 for n in C.OBS_FILES for r in out[n] if r.get("match") == "unmatched")}
-
+        if out[name]:
+            contents["staging/" + name] = C.appended_bytes(C.staging_file(store, name), C.STORE_COLUMNS[name], out[name])
+    if plan["skipped"]:
+        contents["staging/skipped.csv"] = C.appended_bytes(C.staging_file(store, "skipped.csv"),
+                                                           C.STAGING_EXTRA["skipped.csv"], plan["skipped"])
+    counts = {"spot": len(out["spot_obs.csv"]), "region": len(out["region_obs.csv"]),
+              "discovery": len(out["discovery_obs.csv"]), "details": len(out["discovery_source_details.csv"]),
+              "skipped": len(plan["skipped"]),
+              "unmatched_spot": sum(1 for r in out["spot_obs.csv"] if r.get("match") == "unmatched"),
+              "unmatched_discovery": sum(1 for r in out["discovery_obs.csv"] if r.get("match") == "unmatched")}
+    counts["unmatched"] = counts["unmatched_spot"] + counts["unmatched_discovery"]
+    return contents, counts
 
 if __name__ == "__main__":
     print("形をそろえる処理は、取得（fetch.py）と一続きになりました（原本を保存しないため）。")

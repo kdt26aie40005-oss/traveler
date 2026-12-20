@@ -256,11 +256,14 @@ import hashlib   # noqa: E402
 STORE_DIR = os.path.join(ROOT, "private-data", "crowd")
 LOCK_NAME = ".apply.lock"   # review.py --apply の途中にある印（あるあいだ、ほかのスクリプトは止まる）
 
-# 保存先のファイルの列（設計書のとおり。列は足さない）
+# 保存先のファイルの列（設計書のとおり。ただし fetch_log.csv の rows_discovery・rows_unmatched_discovery は
+# 2026-12-21 に足した列。ほかの列は足さない。変えた点は docs/crowd-import.md の「設計書第4版からの変更点」）
 STORE_COLUMNS = {
     # A. 記録（後ろに行を足すだけ）
+    # rows_discovery・rows_unmatched_discovery は設計書第4版から足した列（2026-12-21 決定。docs/crowd-import.md）
     "fetch_log.csv": ["fetch_id", "source_id", "fetched_at", "method", "url", "raw_path", "sha256", "bytes", "parser",
-                      "rows_spot", "rows_region", "rows_unmatched", "result", "by", "note"],
+                      "rows_spot", "rows_region", "rows_unmatched", "rows_discovery", "rows_unmatched_discovery",
+                      "result", "by", "note"],
     "reviews.csv": ["review_id", "target_type", "target_id", "action", "before", "after", "reason", "by", "at"],
     # B. 本体（review.py --apply だけが書く。staging/ にも同じ列のファイルを置く）
     "spot_obs.csv": ["obs_id", "fetch_id", "source_id", "spot_key", "match", "match_score", "metric", "value", "unit",
@@ -459,6 +462,23 @@ def append_rows(path, columns, rows):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8-sig", newline="") as f:   # BOM 付き：Excel で文字化けしない
             f.write(csv_text(columns, rows))
+
+
+def appended_bytes(path, columns, rows):
+    """A（記録）のファイルの後ろに行を足した「新しい中身」を作る（ファイルには書かない）。
+    今の中身はそのまま先頭に残す。ないときは見出しを付けた中身。足す行がなく、ファイルもなければ None"""
+    if os.path.exists(path):
+        read_store_csv(path, columns)   # 見出しの確かめ
+        with open(path, "rb") as f:
+            old = f.read()
+        if not rows:
+            return old
+        if old and not old.endswith(b"\n"):
+            old += b"\n"
+        return old + csv_text(columns, rows, header=False).encode("utf-8")
+    if not rows:
+        return None
+    return b"\xef\xbb\xbf" + csv_text(columns, rows).encode("utf-8")   # BOM 付き：Excel で文字化けしない
 
 
 def write_generated(path, columns, rows):

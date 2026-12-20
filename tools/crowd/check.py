@@ -7,7 +7,8 @@
 # 印：
 #   duplicate:<id>    同じ「情報源・対象・指標・期間」で、値も同じ行がある（重複）
 #   revision:<id>     同じ「情報源・対象・指標・期間」で、値が違う行がある（改訂。確認の表に新旧を並べる）
-#   no_fetch_log      取得の記録（fetch_log.csv）にない取得の行（staging に書いた後、記録の前に止まった）
+#   no_fetch_log      取得の記録（fetch_log.csv の result=ok）がない取得の行。取得は1つの処理になったので、
+#                     手で CSV を書き換えたときなどにだけ起きる。承認・結び直しはできない（review.py が止める）
 #   per_fetch         写真の枚数・投稿者の人数など、その取得の中だけで数えた値（別の取得と足し合わせない）
 # 写真の id は保存しないので（2026-12-20 の方針）、取得をまたいだ写真の重複は確かめられない。
 #   old_reject        期間の終わりが stale_reject_years より前（却下の候補）
@@ -58,7 +59,7 @@ def run(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR):
             rows[r["obs_id"]] = r   # 本体の行（後に読む）で上書き：今の状態を使う
         everything[name] = list(rows.values())
     logged = {r["fetch_id"] for r in C.read_store_csv(C.store_file(store, "fetch_log.csv"),
-                                                      C.STORE_COLUMNS["fetch_log.csv"])}
+                                                      C.STORE_COLUMNS["fetch_log.csv"]) if r["result"] == "ok"}
 
     def num(s):
         try:

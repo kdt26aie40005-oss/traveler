@@ -10,6 +10,7 @@ import check
 import fetch
 import sources_status
 import review
+import txn
 
 
 def read_bytes(path):
@@ -30,8 +31,8 @@ class Base(unittest.TestCase):
         self.store = self.ws.store
 
     def tearDown(self):
-        review._replace = os.replace
-        review._ROLLBACK = True
+        txn._replace = os.replace
+        txn._ROLLBACK = True
         self.ws.cleanup()
 
     def load(self, sid, name, path=None):
@@ -252,6 +253,44 @@ class TestApply(Base):
         self.assertIsNotNone(C.check_store_for_source(self.ws.path("crowd"), "mock-museum"))
 
 
+class TestNoFetchLog(Base):
+    """取得の記録（fetch_log.csv の result=ok）がない取得の行：承認・結び直しはできない（却下・保留だけ）"""
+
+    def add_orphan(self):
+        self.load("mock-museum", "museum.csv")
+        st = os.path.join(self.store, "staging", "spot_obs.csv")
+        with open(st, "a", encoding="utf-8") as f:   # 手で書き足した、記録のない取得の行
+            f.write("O-000099,F20270301-099,mock-museum,test-park/museum,id,1.0,visitors_month,700,人,"
+                    "2026-03-01,2026-03-31,all,all,0,2026-04-10,pending,\n")
+
+    def test_flag_and_suggest(self):
+        self.add_orphan()
+        path, _ = review.make(self.store, self.ws.crowd)
+        rows = {r["target_id"]: r for r in C.read_csv(path)[1]}
+        self.assertIn("no_fetch_log", rows["O-000099"]["flags"])
+        self.assertEqual(rows["O-000099"]["suggest"], "reject")
+        self.assertNotIn("no_fetch_log", rows["O-000001"]["flags"])
+
+    def test_approve_and_rematch_are_refused(self):
+        self.add_orphan()
+        for dec in ("approve", "rematch:test-park/osm-n200"):
+            with self.subTest(dec=dec):
+                sheet = self.make_sheet({"O-000099": dec, "O-000001": "approve"})
+                before = {k: v for k, v in helpers.snapshot(self.store).items() if "review_sheets" not in k}
+                with self.assertRaises(review.ReviewError) as cm:
+                    self.apply(sheet)
+                self.assertIn("取得の記録", str(cm.exception))
+                after = {k: v for k, v in helpers.snapshot(self.store).items() if "review_sheets" not in k}
+                self.assertEqual(after, before)   # 一緒に書いた O-000001 の承認も反映しない
+
+    def test_reject_and_hold_are_allowed(self):
+        self.add_orphan()
+        self.apply(self.make_sheet({"O-000099": "hold"}))
+        self.apply(self.make_sheet({"O-000099": "reject"}))
+        main = {r["obs_id"]: r for r in self.ws.rows("spot_obs.csv")}
+        self.assertEqual(main["O-000099"]["status"], "rejected")
+
+
 class TestTransaction(Base):
     """4つのファイル（spot_obs・discovery_obs・discovery_source_details・reviews）を1つの処理として書き換える"""
 
@@ -265,10 +304,10 @@ class TestTransaction(Base):
     def body(self):
         """承認の対象のファイルと、作業用の印・途中のファイル（.new）"""
         snap = helpers.snapshot(self.store)
-        return {k: v for k, v in snap.items() if k in review.TXN_FILES or k.endswith((".new", C.LOCK_NAME))}
+        return {k: v for k, v in snap.items() if k.replace(os.sep, "/") in txn.TXN_FILES or k.endswith((".new", C.LOCK_NAME))}
 
     def expected(self):
-        return {k: v for k, v in self.before.items() if k in review.TXN_FILES}
+        return {k: v for k, v in self.before.items() if k.replace(os.sep, "/") in txn.TXN_FILES}
 
     def test_success_changes_all_four(self):
         self.prepare()
@@ -295,12 +334,13 @@ class TestTransaction(Base):
                     if count["n"] == fail_at:
                         raise OSError("テストでわざと失敗させた")
                     os.replace(src, dst)
-                review._replace = flaky
+                txn._replace = flaky
                 with self.assertRaises(OSError):
                     self.apply(self.sheet)
                 self.assertEqual(self.body(), self.expected())   # 4つとも元どおり（なかったファイルはない）
                 self.assertFalse(os.path.exists(os.path.join(self.store, "discovery_source_details.csv")))
-                bdir = max(os.path.join(self.store, "backup", d) for d in os.listdir(os.path.join(self.store, "backup")))
+                bdir = max(os.path.join(self.store, "backup", d) for d in os.listdir(os.path.join(self.store, "backup"))
+                           if "-apply" in d)
                 state = read_json(os.path.join(bdir, "manifest.json"))["state"]
                 self.assertEqual(state, "戻した")
 
@@ -313,7 +353,7 @@ class TestTransaction(Base):
             if count["n"] == 3:
                 raise KeyboardInterrupt
             os.replace(src, dst)
-        review._replace = interrupted
+        txn._replace = interrupted
         with self.assertRaises(KeyboardInterrupt):
             self.apply(self.sheet)
         self.assertEqual(self.body(), self.expected())
@@ -326,20 +366,20 @@ class TestTransaction(Base):
             if dst.endswith("reviews.csv"):
                 with open(dst, "ab") as f:
                     f.write(b"x")
-        review._replace = corrupt
+        txn._replace = corrupt
         with self.assertRaises(C.StoreError):
             self.apply(self.sheet)
         self.assertEqual(self.body(), self.expected())
 
     def test_failure_before_replace_changes_nothing(self):
         self.prepare()
-        orig = review._write_manifest
-        review._write_manifest = lambda *a: (_ for _ in ()).throw(OSError("書けない"))
+        orig = txn._write_manifest
+        txn._write_manifest = lambda *a: (_ for _ in ()).throw(OSError("書けない"))
         try:
             with self.assertRaises(OSError):
                 self.apply(self.sheet)
         finally:
-            review._write_manifest = orig
+            txn._write_manifest = orig
         self.assertEqual(self.body(), self.expected())
 
     def crash(self, at):
@@ -352,12 +392,12 @@ class TestTransaction(Base):
             if count["n"] == at:
                 raise SystemExit("強制終了")
             os.replace(src, dst)
-        review._replace = crash
-        review._ROLLBACK = False
+        txn._replace = crash
+        txn._ROLLBACK = False
         with self.assertRaises(SystemExit):
             self.apply(self.sheet)
-        review._replace = os.replace
-        review._ROLLBACK = True
+        txn._replace = os.replace
+        txn._ROLLBACK = True
         self.assertTrue(os.path.exists(C.lock_path(self.store)))
         self.assertNotEqual(self.body(), self.expected())   # 一部だけ変わった状態
 
