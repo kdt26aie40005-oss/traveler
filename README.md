@@ -45,6 +45,7 @@ python -m http.server 8000
 ```
 python -m unittest discover -s tests/crowd
 ```
+外部の情報の取り込み（段階3a）のテストも入っています（模擬データだけ。ネットには接続しません）。手順は [docs/crowd-import.md](docs/crowd-import.md)。
 
 ### ブラウザのテスト（画面の動き）
 Chrome を自動で動かして、画面の動きを確かめます。**Python のテストとは別に動かします**（上の `unittest` では動きません）。
@@ -94,6 +95,7 @@ tools/make_sample_data.py  見本（作り物）の混雑データを作る
 tools/survey_to_csv.py     混雑アンケートの回答（.xlsx）を学習用のCSV・統一形式（--unified）に直す
 tools/xlsx_to_csv.py       Excelのファイルを学習用のCSV（UTF-8）に直す
 docs/crowd-data.md  混雑データの形と学習のしかた
+docs/crowd-import.md  外部の情報の取り込み（段階3a：模擬データでの練習。tools/crowd/ の fetch・normalize・check・review など）
 private-data/       混雑の元データ（GitHubに上げない）
 js/chara.js         キャラの絵と成長、保存
 data/packs/         地域パック（index.json＝配信している地域の一覧、kobe.json＝神戸・三宮、kamakura.json＝鎌倉）

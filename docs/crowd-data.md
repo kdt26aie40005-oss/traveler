@@ -198,3 +198,4 @@ python tools/crowd/gen_holidays.py --write   … js/crowd.js と tools/train_cro
 - 予測は確実ではありません。画面にも「お祭りやイベントの日は外れます」と出しています。
 - この機能は**後の版で使う予定の試作**です。`js/app.js` の `RELEASE` を true にすると画面から消えます。
 - Googleマップの混雑データは、規約上取り込めません。データに使わないでください。
+- 外部の情報（統計・写真・口コミ・公式情報）の取り込みは [crowd-import.md](crowd-import.md)（段階3a：模擬データでの練習）。

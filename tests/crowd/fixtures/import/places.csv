@@ -1,0 +1,5 @@
+record,target_id,target_name,lat,lng,region_id,data_domain,metric,value,unit,period_start,period_end,day_type,time_band,is_event,published_at,external_id,author,source_url,license,analyzed_count,text
+obs,test-town/riverside,,,,,review,review_count,40,件,2026-01-01,2026-12-31,,,,2026-12-31,,,,,,
+obs,test-town/riverside,,,,,review,crowd_mention_rate,0.15,割合,2026-01-01,2026-12-31,,,,2026-12-31,,,,,25,模擬の口コミ本文：混んでいた
+obs,test-town/riverside,,,,,review,positive_rate,0.8,割合,2026-01-01,2026-12-31,,,,2026-12-31,,,,,10,模擬の口コミ本文：よかった
+obs,,名前のない広場,34.4567,135.2345,,review,review_count,30,件,2026-01-01,2026-12-31,,,,2026-12-31,,,,,,

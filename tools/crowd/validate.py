@@ -7,6 +7,12 @@
 #   python tools/crowd/validate.py --obs-dir private-data/crowd
 #       … 取り込んだデータ（spot_obs・region_obs・discovery_obs）の状態と種類も確かめる（あるものだけ）
 #
+# 管理者の観察（admin_observations.csv）は、--obs-dir の保存先、指定がなければ決まった保存先
+# （private-data/crowd。common.STORE_DIR）を読む。ファイルがなければ「なし」と出すだけ（誤りにしない）。
+# 承認の途中の印（.apply.lock）がある保存先は、取り込んだデータを読まずに誤りとして知らせる。
+# --obs-dir の保存先は、元データを保存しない方針（2026-12-20）に合っているかも確かめる
+# （raw/ がない・保存しない列が staging・本体・backup のどこでも空。一時ファイルが残っていれば注意）。
+#
 # 結果：
 #   誤り（形の違う値・重複・鍵の取り違えなど）が1つでもあれば終了コード1。
 #   地域が決まっていないスポット（未解決）は誤りにしない。数と一覧を出して、終了コード0。
@@ -16,7 +22,7 @@ import csv
 import os
 import sys
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
@@ -29,6 +35,10 @@ class Report:
         self.mapped = {}      # spotKey → [地域ID]
         self.unresolved = []  # 地域が決まっていない spotKey
         self.multi = []       # 2つ以上の地域に対応する spotKey
+        self.infos = []       # 誤りでも注意でもないお知らせ（例：管理者の観察のファイルがまだない）
+
+    def info(self, msg):
+        self.infos.append(msg)
 
     def err(self, f, line, msg):
         self.errors.append((f, line, msg))
@@ -62,11 +72,13 @@ def _check_in(rep, f, r, col, allowed, required=True):
         rep.err(f, r["_line"], f"{col}「{v}」は使えない値です（{'／'.join(sorted(allowed))}）")
 
 
-def check_sources(rows, rep):
+def check_sources(rows, rep, real=False):
     f = "sources.csv"
     ids = {}
     for r in rows:
         sid = r["source_id"]
+        if real and C.is_mock_source(sid):
+            rep.err(f, r["_line"], f"模擬の情報源「{sid}」は本番の crowd/sources.csv に入れられません（テストの見本だけに置きます）")
         if not C.SOURCE_ID_RE.match(sid):
             rep.err(f, r["_line"], f"source_id「{sid}」は英小文字・数字・ハイフンで書いてください")
         elif sid in ids:
@@ -291,6 +303,125 @@ def check_holidays(rows, rep, today):
         rep.warn(f, 0, w)
 
 
+def check_ratings(rows, packs, rep):
+    """知名度・魅力の評価（⑤の4）。読み込みと点検だけで、点数の計算はしない（段階4）"""
+    f = "ratings.csv"
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        why = packs.check_spot_key(r["spot_key"])
+        if why:
+            rep.err(f, line, f"spot_key「{r['spot_key']}」：{why}")
+        if r["axis"] not in C.RATING_ITEMS:
+            rep.err(f, line, f"axis「{r['axis']}」は使えない値です（fame／appeal）")
+            continue
+        if r["item"] not in C.RATING_ITEMS[r["axis"]]:
+            rep.err(f, line, f"item「{r['item']}」は {r['axis']} の観点にありません（{'／'.join(sorted(C.RATING_ITEMS[r['axis']]))}）")
+        _check_in(rep, f, r, "status", C.RATING_STATUS)
+        if r["status"] != "unrated":
+            try:
+                v = int(r["value"])
+                if not 0 <= v <= C.RATING_MAX[r["axis"]] or str(v) != r["value"]:
+                    raise ValueError
+            except ValueError:
+                rep.err(f, line, f"value「{r['value']}」：{r['axis']} は 0〜{C.RATING_MAX[r['axis']]} の整数で書きます")
+        if r["checked_at"] and not C.parse_date(r["checked_at"]):
+            rep.err(f, line, "checked_at は YYYY-MM-DD で書いてください")
+        if r["status"] == "confirmed":
+            if not r["sources"]:
+                rep.err(f, line, "status=confirmed には、確かめた情報源（sources）が要ります")
+            if not r["checked_at"]:
+                rep.err(f, line, "status=confirmed には、確認日（checked_at）が要ります")
+            if not r["evaluator"]:
+                rep.err(f, line, "status=confirmed には、評価者（evaluator）が要ります")
+        if r["version"] and not r["version"].isdigit():
+            rep.err(f, line, "version は整数で書きます")
+        key = (r["spot_key"], r["axis"], r["item"], r["version"])
+        if key in seen:
+            rep.err(f, line, f"同じスポット・観点・版の行が重複しています（{seen[key]}行目）")
+        seen.setdefault(key, line)
+
+
+def check_params(rows, rep):
+    f = "params.csv"
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        if not r["name"]:
+            rep.err(f, line, "name が空です")
+        try:
+            float(r["value"])
+        except ValueError:
+            rep.err(f, line, f"value「{r['value']}」は数で書きます")
+        if not r["version"].isdigit():
+            rep.err(f, line, "version は整数で書きます")
+        key = (r["name"], r["version"])
+        if key in seen:
+            rep.err(f, line, f"同じ名前・版の行が重複しています（{seen[key]}行目）")
+        seen.setdefault(key, line)
+    missing = C.PARAM_NAMES - {r["name"] for r in rows}
+    if missing:
+        rep.err(f, 0, "取り込みに要る値がありません：" + "、".join(sorted(missing)))
+
+
+def check_admin_observations(store, packs, rep):
+    """管理者の現地の観察（⑤の3。private-data/crowd/admin_observations.csv）。読むだけで、集計には使わない"""
+    name = "admin_observations.csv"
+    path = C.store_file(store, name)
+    if not os.path.exists(path):
+        rep.info(f"管理者の観察：なし（ファイルがありません：{path}）")
+        return
+    header, rows = C.read_csv(path)
+    if header != C.STORE_COLUMNS[name]:
+        rep.err(name, 1, f"列が設計と違います（期待：{','.join(C.STORE_COLUMNS[name])}）")
+        return
+    seen = {}
+    for r in rows:
+        line = r["_line"]
+        why = packs.check_spot_key(r["spot_key"])
+        if why:
+            rep.err(name, line, f"spot_key「{r['spot_key']}」：{why}")
+        try:
+            datetime.fromisoformat(r["visited_at"])
+        except ValueError:
+            rep.err(name, line, f"visited_at「{r['visited_at']}」が日時として読めません（例：2027-01-12T10:24:00+09:00）")
+        if r["crowd"] not in ("1", "2", "3", "4", "5"):
+            rep.err(name, line, f"crowd「{r['crowd']}」は 1〜5 で書きます")
+        if r["comfort"] not in ("", "1", "2", "3", "4", "5"):
+            rep.err(name, line, f"comfort「{r['comfort']}」は 1〜5 か空欄で書きます")
+        if not r["observer"]:
+            rep.err(name, line, "observer（観察した人）が空です")
+        key = (r["spot_key"], r["visited_at"])
+        if key in seen:
+            rep.warn(name, line, f"同じスポット・同じ日時の観察が重複しています（{seen[key]}行目）")
+        seen.setdefault(key, line)
+    rep.info(f"管理者の観察：{len(rows)}件")
+
+
+def check_store_privacy(store, rep):
+    """元データを保存しない方針（2026-12-20）に合っているか。
+    raw/ がない・保存しない列（common.NEVER_STORE）が staging・本体・写し（backup）のどこでも空・一時ファイルがない"""
+    if os.path.exists(os.path.join(store, C.RAW_DIR)):
+        rep.err(C.RAW_DIR + "/", 0, "原本の保存フォルダ raw/ があります。原本は保存しない方針です。中身を確かめて消してください")
+    tmp = os.path.join(store, C.TMP_DIR)
+    if os.path.exists(tmp):
+        rep.warn(C.TMP_DIR + "/", 0, "一時ファイルが残っています（強制終了の跡）。次に fetch.py を動かすと消えます")
+    places = [("", store), ("staging/", os.path.join(store, "staging"))]
+    bdir = os.path.join(store, "backup")
+    if os.path.isdir(bdir):
+        places += [(f"backup/{d}/", os.path.join(bdir, d)) for d in sorted(os.listdir(bdir))]
+    for label, folder in places:
+        for name, cols in C.NEVER_STORE.items():
+            path = os.path.join(folder, name)
+            if not os.path.exists(path):
+                continue
+            header, rows = C.read_csv(path)
+            for r in rows:
+                filled = [c for c in cols if r.get(c)]
+                if filled:
+                    rep.err(label + name, r["_line"], f"保存しない列に値があります（{'・'.join(filled)}）")
+
+
 def check_obs(obs_dir, packs, sources, region_ids, rep):
     """取り込んだデータ（段階3以降で作られる）。ファイルがなければ何もしない"""
     for name, key_col, no_col in (("spot_obs.csv", "spot_key", "region_id"),
@@ -302,9 +433,15 @@ def check_obs(obs_dir, packs, sources, region_ids, rep):
         header, rows = C.read_csv(path)
         if no_col in header:
             rep.err(name, 1, f"{name} に {no_col} の列は持たせません（スポットと地域を混ぜないため）")
+        elif header != C.STORE_COLUMNS[name]:
+            rep.err(name, 1, f"列が設計と違います（期待：{','.join(C.STORE_COLUMNS[name])}）")
         for r in rows:
             line = r["_line"]
             _check_in(rep, name, r, "status", C.ROW_STATUS)
+            m = r.get("metric", "")
+            dom = r.get("data_domain") or ("crowd" if name == "spot_obs.csv" else "")
+            if m and dom in C.METRICS and m not in C.METRICS[dom] and header == C.STORE_COLUMNS.get(name):
+                rep.err(name, line, f"metric「{m}」は {dom} の指標にありません")
             src = sources.get(r.get("source_id", ""))
             if not src:
                 rep.err(name, line, f"source_id「{r.get('source_id', '')}」が sources.csv にありません")
@@ -329,15 +466,28 @@ def validate(crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, obs_dir=None, today=N
         if p["pack_id_in_file"] != pid:
             rep.err("data/packs/" + p["file"], 0, f"index.json の id「{pid}」とファイルの id が違います")
     rows = {name: _load(crowd_dir, name, rep) for name in C.COLUMNS}
-    sources = check_sources(rows["sources.csv"], rep)
+    real = os.path.normcase(os.path.abspath(crowd_dir)) == os.path.normcase(os.path.abspath(C.CROWD_DIR))
+    sources = check_sources(rows["sources.csv"], rep, real=real)
     region_ids = check_regions(rows["regions.csv"], packs, rep)
     check_spot_regions(rows["spot_regions.csv"], packs, region_ids, rep)
     check_aliases(rows["aliases.csv"], packs, sources, rep)
     check_events(rows["events.csv"], packs, region_ids, rep)
     check_scales(rows["scales.csv"], rep)
     check_holidays(rows["holidays.csv"], rep, today or date.today())
+    check_ratings(rows["ratings.csv"], packs, rep)
+    if rows["params.csv"] or os.path.exists(os.path.join(crowd_dir, "params.csv")):
+        check_params(rows["params.csv"], rep)
+    # 管理者の観察は、指定した保存先（--obs-dir）か、本番の crowd/ を確かめるときは決まった保存先を読む
+    store = obs_dir or (C.STORE_DIR if real else None)
+    if store and os.path.exists(C.lock_path(store)):
+        rep.err(C.LOCK_NAME, 0, "承認の処理（review.py --apply）が途中で止まっている可能性があります。"
+                "取り込んだデータは確かめません。先に review.py --recover を実行してください")
+        store = obs_dir = None
+    if store:
+        check_admin_observations(store, packs, rep)
     if obs_dir:
         check_obs(obs_dir, packs, sources, region_ids, rep)
+        check_store_privacy(obs_dir, rep)
     rep.packs = packs
     return rep
 
@@ -366,6 +516,8 @@ def main(argv=None):
         print(f"誤り  {f}{f' {line}行目' if line else ''}：{msg}")
     for f, line, msg in rep.warnings:
         print(f"注意  {f}{f' {line}行目' if line else ''}：{msg}")
+    for msg in rep.infos:
+        print(msg)
 
     total = len(rep.packs.all_spot_keys())
     print()
