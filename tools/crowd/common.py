@@ -123,7 +123,8 @@ class Packs:
             with open(os.path.join(packs_dir, e["file"]), encoding="utf-8") as f:
                 p = json.load(f)
             self.packs[e["id"]] = {"name": e.get("name", ""), "file": e["file"], "pack_id_in_file": p.get("id"),
-                                   "spots": {s["id"]: s for s in p.get("spots", [])}}
+                                   "spots": {s["id"]: s for s in p.get("spots", [])},
+                                   "judgeMode": p.get("judgeMode")}
 
     def ids(self):
         return list(self.packs)
@@ -254,13 +255,12 @@ def slot(cal, dt):
 import hashlib   # noqa: E402
 
 STORE_DIR = os.path.join(ROOT, "private-data", "crowd")
-LOCK_NAME = ".apply.lock"   # review.py --apply の途中にある印（あるあいだ、ほかのスクリプトは止まる）
+LOCK_NAME = ".apply.lock"   # 承認・取得・集計（review.py --apply・fetch.py・aggregate.py）の途中の印（あるあいだ、ほかは止まる）
 
 # 保存先のファイルの列（設計書のとおり。ただし fetch_log.csv の rows_discovery・rows_unmatched_discovery は
 # 2026-12-21 に足した列。ほかの列は足さない。変えた点は docs/crowd-import.md の「設計書第4版からの変更点」）
 STORE_COLUMNS = {
     # A. 記録（後ろに行を足すだけ）
-    # rows_discovery・rows_unmatched_discovery は設計書第4版から足した列（2026-12-21 決定。docs/crowd-import.md）
     "fetch_log.csv": ["fetch_id", "source_id", "fetched_at", "method", "url", "raw_path", "sha256", "bytes", "parser",
                       "rows_spot", "rows_region", "rows_unmatched", "rows_discovery", "rows_unmatched_discovery",
                       "result", "by", "note"],
@@ -399,10 +399,11 @@ def lock_path(store):
 
 
 def assert_unlocked(store):
-    """承認の途中（.apply.lock がある）なら止める。不整合なデータを読み書きしないため"""
+    """承認・取得・集計の途中（.apply.lock がある）なら止める。不整合なデータを読み書きしないため"""
     if os.path.exists(lock_path(store)):
-        raise StoreLocked("承認の処理（review.py --apply）が途中で止まっている可能性があります。"
-                          "先に python tools/crowd/review.py --recover を実行してください")
+        raise StoreLocked("承認・取得・集計の処理（review.py --apply・fetch.py・aggregate.py）が動いているか、"
+                          "途中で止まっている可能性があります。動いていなければ、先に python tools/crowd/review.py --recover "
+                          "を実行してください")
 
 
 def assert_store_ready(store):
