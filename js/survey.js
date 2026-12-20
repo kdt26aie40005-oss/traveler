@@ -76,10 +76,20 @@ const Survey = (() => {
     return a;
   }
 
-  // 同じ回答（スポットと時刻で見分ける）を、記録と送信待ちの両方で直す
+  // 開発版の試験モードの回答：本物の記録（list）・送信待ち（queue）とは別の test にだけ入れる。
+  // 送信しない・60分の間隔や撮影後のカードに数えない・集計に使わない
+  const TEST_KEEP = 10;
+  function recordTest(state, ans) {
+    const s = data(state);
+    const a = { schema: SCHEMA, comfort: null, open: true, ...ans, test: true };
+    s.test = [a, ...(s.test || [])].slice(0, TEST_KEEP);
+    return a;
+  }
+
+  // 同じ回答（スポットと時刻で見分ける）を、記録と送信待ち（と試験の記録）で直す
   function update(state, key, fn) {
     const s = data(state);
-    for (const a of [...s.list, ...s.queue]) if (a.spot === key.spot && a.t === key.t) fn(a);
+    for (const a of [...s.list, ...s.queue, ...(s.test || [])]) if (a.spot === key.spot && a.t === key.t) fn(a);
   }
   // 快適度を足す（v が null なら「飛ばした」）。どちらでも、送ってよい状態にする
   function setComfort(state, key, v) {
@@ -90,11 +100,13 @@ const Survey = (() => {
     let n = 0;
     const s = data(state);
     for (const a of [...s.list, ...s.queue]) if (a.open) { a.open = false; n++; }
+    for (const a of s.test || []) a.open = false;   // 試験の回答は送らないので、数に入れない
     return n;
   }
   const waiting = (a, now) => a.open && now - a.t < OPEN_MAX_MIN * 60000;
 
   async function post(a) {
+    if (a.test) return;   // 念のため：試験モードの回答は、送信待ちに入っていても送らない
     const e = FORM.entry, q = new URLSearchParams();
     const put = (k, v) => { if (e[k] && v != null && v !== "") q.set(e[k], String(v)); };
     put("region", a.region); put("spot", a.spot); put("datetime", stamp(a.t)); put("level", a.level);
@@ -122,8 +134,9 @@ const Survey = (() => {
 
   function clear(state) {
     const s = data(state);
-    s.list = []; s.queue = []; s.card = {};
+    s.list = []; s.queue = []; s.card = {}; s.test = [];
   }
+  function clearTest(state) { data(state).test = []; }
 
   // 撮影後の一言カードを、今日このスポットで出してよいか（出したら記録する）
   function cardOnce(state, spotId, now = Date.now()) {
@@ -137,5 +150,5 @@ const Survey = (() => {
 
   const thanks = n => THANKS[n % THANKS.length];
 
-  return { FORM, SCHEMA, LEVELS, COMFORT, GAP_MIN, OPEN_MAX_MIN, configured, data, waitMin, record, setComfort, closeOpen, flush, clear, cardOnce, thanks, stamp };
+  return { FORM, SCHEMA, LEVELS, COMFORT, GAP_MIN, OPEN_MAX_MIN, configured, data, waitMin, record, recordTest, setComfort, closeOpen, flush, clear, clearTest, cardOnce, thanks, stamp };
 })();

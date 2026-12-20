@@ -85,6 +85,12 @@ main { max-width: 640px; margin: 0 auto; }
 .survey-btn { display: flex; flex-direction: column; align-items: center; gap: .1rem; min-height: 56px; padding: .3rem .4rem; font-size: .9rem; }
 .sv-n { font-size: .6rem; letter-spacing: -.05em; color: var(--green); }
 .survey-card { border: 1px solid #ddd; border-radius: 12px; padding: .2rem .8rem .8rem; margin: .8rem 0; }
+.survey-why { background: #fff4e5; border: 1px solid #f0c27a; border-radius: 10px; padding: .4rem .8rem; margin: .5rem 0; }
+.survey-why p { margin: .3rem 0; }
+.geo-steps { padding-left: 1.2rem; margin: .3rem 0; }
+.test-banner { background: #e8eefc; border: 1px dashed #5a78c8; border-radius: 8px; padding: .3rem .6rem; font-size: .85rem; margin: .4rem 0; }
+.geo-status { margin: -.2rem 0 .6rem 2rem; }
+.geo-status .warn { color: #a33; }
 
 /* 混雑予測（試作） */
 .pred { --low-c: var(--low); --mid-c: #b38900; --high-c: var(--high); }

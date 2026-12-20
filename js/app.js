@@ -206,8 +206,22 @@
   // ---------- 混雑アンケート ----------
   // アンケート専用の「最後に取れた本物の現在地」（メモリの中だけ。保存も送信もしない。state.lastFix とは別）
   // 10分以内・誤差100m以下で、スポットから150m以内なら、詳細画面の上にアンケートを出す（撮影後のカードも同じ条件）
-  const SURVEY_FIX_MIN = 10, SURVEY_FIX_ACC = 100;
+  const NEAR_M = 150, ACC_LIMIT = 100;   // スポットの近くとみなす距離（スポットに r がなければ）・許す誤差。変えない
+  const SURVEY_FIX_MIN = 10, SURVEY_FIX_ACC = ACC_LIMIT;
   let surveyFix = null;
+  // 開発用の試験モード（RELEASE=false の開発版だけ。メモリの中だけで持ち、読み込み直すとOFFに戻る）
+  // 本物の位置の代わりに「近く・遠い・誤差が大きい・ブラウザで拒否・取れない」を選んで、アンケートの画面の動きを確かめる。
+  // 距離・誤差の判定は本物と同じ処理を通る（制限を外すのではなく、試す位置を選ぶ）。
+  // 試験の回答は state.survey.test にだけ入れ、本物の記録・送信待ち・60分の間隔・撮影後のカードには一切使わない
+  let testGeo = "";
+  const testOn = () => !RELEASE && !!testGeo;
+  const TEST_GEO = { near: "スポットの近く（約30m）", far: "スポットから遠い（約1.1km）", inaccurate: "誤差が大きい（約250m）", browser: "ブラウザで拒否されている", unavailable: "位置が取れない" };
+  function testFix(s) {
+    if (testGeo === "near") return { lat: s.lat + 0.0003, lng: s.lng, acc: 15 };
+    if (testGeo === "far") return { lat: s.lat + 0.01, lng: s.lng, acc: 15 };
+    if (testGeo === "inaccurate") return { lat: s.lat, lng: s.lng, acc: 250 };
+    return geoErr(testGeo);
+  }
   const noteFix = f => { if (f && !f.error && f.acc != null) surveyFix = { lat: f.lat, lng: f.lng, acc: f.acc, t: Date.now() }; };
   // デモ用の撮影場所・時刻を選んでいる間は、アンケートを出さない・記録しない・送らない（現地にいない回答が混ざらないように）
   const demoOn = () => !!(demoSpot || demoTime);
@@ -223,8 +237,11 @@
   }
   const lvMarks = v => `<span class="sv-n" aria-hidden="true">${"●".repeat(v)}${"○".repeat(5 - v)}</span>`;
 
+  const testBanner = () => testOn() ? `<p class="test-banner" role="note">🧪 試験モード（${esc(TEST_GEO[testGeo])}）：回答は試験用の記録にだけ保存し、送信しません</p>` : "";
+
   // el：アンケートを出す場所（詳細画面の #survey、撮影後の #cam-survey）
-  function renderSurvey(s, done, el = $("#survey")) {
+  // problem：答えられなかった理由（geoProblem の戻り値）。お知らせではなく、アンケート欄の中に残す
+  function renderSurvey(s, done, el = $("#survey"), problem = null) {
     if (!el) return;
     const card = el.id === "cam-survey";
     if (demoOn()) {
@@ -232,19 +249,40 @@
         <p class="small">デモ用の撮影場所・時刻を選んでいる間は、混雑アンケートはお休みです（カメラの画面の「デモ用」で「実際の現在地を使う」「今の時刻」に戻すと答えられます）。</p>`;
       return;
     }
-    const wait = Survey.waitMin(state, s.id);
+    const wait = testOn() ? 0 : Survey.waitMin(state, s.id);   // 試験モードは、本物の回答の間隔に関係しない
     if (done) {
-      el.innerHTML = `<h3>${card ? `${esc(s.name)}の混み具合` : "いまの混み具合"}</h3>
+      el.innerHTML = `<h3>${card ? `${esc(s.name)}の混み具合` : "いまの混み具合"}</h3>${testBanner()}
         ${on("chara") ? `<div class="buddy small-buddy"><div class="buddy-pic">${Chara.svg(state)}</div>
           <span class="buddy-say">「${esc(Survey.thanks(Survey.data(state).list.length))}」</span></div>` : `<p>ありがとうございました。</p>`}
         <p class="small">${esc(done)}</p>`;
       return;
     }
-    el.innerHTML = `<h3>${card ? `${esc(s.name)}の、いまの混み具合は？` : "いまの混み具合を教えてください"}</h3>
+    el.innerHTML = `<h3>${card ? `${esc(s.name)}の、いまの混み具合は？` : "いまの混み具合を教えてください"}</h3>${testBanner()}
+      ${problem ? `<div class="survey-why" role="alert"><p>${esc(problem.text)}</p>${problem.html || ""}</div>` : ""}
       ${wait ? `<p class="small">このスポットには少し前に答えてもらいました。あと${wait}分ほどたつと、また答えられます。</p>`
-      : `<p class="small">${card ? "1回押すだけです。答えなくてもかまいません。" : "近くにいるときだけ答えられます。"}答えは、混雑の情報をよくするために使います。</p>
+      : `<p class="small">${card ? "1回押すだけです。答えなくてもかまいません。" : `スポットの近く（${s.r || NEAR_M}m以内）にいるときだけ答えられます。`}答えは、混雑の情報をよくするために使います。</p>
         <div class="survey-btns">${Survey.LEVELS.map(l => `<button class="btn ghost survey-btn" data-lv="${l.v}">${lvMarks(l.v)}${esc(l.label)}</button>`).join("")}</div>`}`;
     el.querySelectorAll("[data-lv]").forEach(b => b.addEventListener("click", () => answerSurvey(s, +b.dataset.lv, el)));
+  }
+
+  // アンケートで初めて位置情報を使う前の説明（詳細画面は置き換えず、アンケート欄の中に出す）
+  // 戻り値：true＝使う（設定をONにする）／false＝今はやめておく（このアンケートだけ中止。設定は変えない）
+  function askSurveyGeo(el) {
+    return new Promise(res => {
+      el.innerHTML = `<h3>混雑アンケートで、位置情報を使います</h3>
+        <p>回答が本当にその場所からのものかを確かめるため、<b>混み具合のボタンを押したときに1回だけ</b>、スポットの近く（${NEAR_M}m以内）にいるかを調べます。</p>
+        <ul class="small">
+          <li>現在地は送りません。近くにいるかの確認は、このスマホの中だけで行います。</li>
+          <li>「今はやめておく」を選ぶと、このアンケートだけを中止します。撮影やチェックインなど、ほかの機能の設定は変わりません。</li>
+        </ul>
+        <p class="small">このあと、スマホから「位置情報の利用を許可しますか？」と聞かれたら「許可」を選んでください。</p>
+        <div class="actions">
+          <button class="btn" id="sv-geo-yes">位置情報を使う</button>
+          <button class="btn ghost" id="sv-geo-no">今はやめておく</button>
+        </div>`;
+      el.querySelector("#sv-geo-yes").addEventListener("click", () => res(true));
+      el.querySelector("#sv-geo-no").addEventListener("click", () => res(false));
+    });
   }
 
   // 初めて答えるときだけ、送るかどうかを聞く（答えは設定から変えられる）
@@ -267,28 +305,38 @@
 
   async function answerSurvey(s, level, el = $("#survey")) {
     if (demoOn()) return renderSurvey(s, null, el);
-    if (Survey.waitMin(state, s.id)) return renderSurvey(s, null, el);
-    if (Survey.data(state).send === null) return askSurveySend(s, level, el);
-    // 近くにいることを確かめたばかりなら（10分以内・誤差100m以下・150m以内）、位置を取り直さない
-    const fix = surveyNear(s) ? surveyFix : await nearSpot(s, "回答");
-    if (!fix || demoOn()) return renderSurvey(s, null, el);   // 答えられなかったときは、ボタンの画面に戻す
+    const test = testOn();
+    // 試験モードは、送信の確認・位置情報の説明・60分の間隔を飛ばす（何も送らず、本物の記録にも入れないため）
+    if (!test) {
+      if (Survey.waitMin(state, s.id)) return renderSurvey(s, null, el);
+      if (Survey.data(state).send === null) return askSurveySend(s, level, el);
+      if (state.settings.useGeo == null) {
+        // 「今はやめておく」：このアンケートだけ中止。設定（撮影・チェックインの位置情報）は変えない
+        if (!(await askSurveyGeo(el))) return renderSurvey(s, null, el, { text: "アンケートを中止しました。撮影やチェックインの位置情報の設定は変わっていません。" });
+        state.settings.useGeo = true; Store.save();
+      }
+    }
+    // 近くにいるか：試験モードは選んだ試験用の位置、本物は現在地（近くと確かめたばかりなら取り直さない）
+    // どちらも同じ checkNear を通るので、距離（150m）と誤差（100m）の制限は同じように効く
+    const c = test ? await checkNear(s, "survey", testFix(s))
+      : surveyNear(s) ? { fix: surveyFix } : await checkNear(s, "survey");
+    if (!c.fix || demoOn()) return renderSurvey(s, null, el, c.fix ? null : geoProblem(c, s));   // 理由をアンケート欄に残す
     const now = new Date();
     const h = now.getHours();
-    const wx = navigator.onLine ? await Predict.weather(R, now) : null;
+    const wx = navigator.onLine && !test ? await Predict.weather(R, now) : null;
     const w = wx?.[h];
     const p = R.model ? Predict.estimate(R.model, s, now, h + 0.5, w || {}) : null;
-    // 初めての位置情報の説明の画面で、詳細画面が閉じられていたら開き直す（快適度を聞けるように）
-    if (!el.isConnected && el.id === "survey") { openSpot(s.id); el = $("#survey") || el; }
     // 混み具合を押した時点で記録する（このあと快適度の画面を閉じても、この回答は残る）
-    const a = Survey.record(state, {
+    const ans = {
       region: R.id, spot: s.id, t: now.getTime(), level,
       weather: w?.rain ? "雨" : "", temp: w?.temp != null ? Math.round(w.temp * 10) / 10 : "",
       pred: p ? p.level.key : "", version: APP_VERSION
-    });
+    };
+    const a = test ? Survey.recordTest(state, ans) : Survey.record(state, ans);
     Store.save();
-    if (!el.isConnected) {   // 位置情報の説明の画面などで、アンケートの画面が閉じられていたとき
+    if (!el.isConnected) {   // 現在地を調べている間に、アンケートの画面が閉じられていたとき
       settleSurvey();
-      return toast("混み具合を記録しました。ありがとうございます");
+      return toast(test ? "試験用の記録に保存しました（送信しません）" : "混み具合を記録しました。ありがとうございます");
     }
     askComfort(s, a, el);
   }
@@ -296,18 +344,19 @@
   // 快適度（任意）：押すか「答えずに終わる」で確定。どちらでも混み具合の回答はもう記録してある
   function askComfort(s, a, el) {
     const lv = Survey.LEVELS.find(l => l.v === a.level);
-    el.innerHTML = `<h3>過ごしやすさも教えてください（任意）</h3>
+    el.innerHTML = `<h3>過ごしやすさも教えてください（任意）</h3>${a.test ? testBanner() : ""}
       <p class="small">混み具合「${esc(lv.label)}」を記録しました。よければ、いまの過ごしやすさも1つ選んでください。答えなくてもかまいません。</p>
       <div class="survey-btns">${Survey.COMFORT.map(c => `<button class="btn ghost survey-btn" data-cf="${c.v}">${lvMarks(c.v)}${esc(c.label)}</button>`).join("")}</div>
       <div class="actions"><button class="btn ghost small" id="sv-skip">答えずに終わる</button></div>`;
     const key = { spot: a.spot, t: a.t };
-    el.querySelectorAll("[data-cf]").forEach(b => b.addEventListener("click", () => finishSurvey(s, key, +b.dataset.cf, el)));
-    el.querySelector("#sv-skip").addEventListener("click", () => finishSurvey(s, key, null, el));
+    el.querySelectorAll("[data-cf]").forEach(b => b.addEventListener("click", () => finishSurvey(s, key, +b.dataset.cf, el, a.test)));
+    el.querySelector("#sv-skip").addEventListener("click", () => finishSurvey(s, key, null, el, a.test));
   }
 
-  async function finishSurvey(s, key, comfort, el) {
+  async function finishSurvey(s, key, comfort, el, test = false) {
     Survey.setComfort(state, key, comfort);
     Store.save();
+    if (test) return renderSurvey(s, "試験モードのため、試験用の記録にだけ保存しました（送信していません）。", el);
     const sv = Survey.data(state);
     let msg = "スマホにだけ保存しました（送信はOFFです。設定から変えられます）。";
     if (sv.send) {
@@ -754,9 +803,13 @@
   }
 
   // 位置情報を初めて使う前に、使い方を説明する（「使う」「使わない」を選んでもらう）
-  function askGeo() {
+  // purpose："photo"（撮影。文とボタンは前の版のまま）／"checkin"（チェックイン）
+  // ※ 混雑アンケートの説明は、詳細画面を置き換えずにアンケート欄の中に出す（askSurveyGeo）
+  // 戻り値：true＝使う／false＝使わない（撮影のときだけ。設定に保存する）／null＝今回は使わない（次回また聞く）
+  function askGeo(purpose = "photo") {
+    const photo = purpose === "photo";
     return new Promise(res => {
-      $("#sheet-body").innerHTML = `
+      $("#sheet-body").innerHTML = photo ? `
         <h2 class="sheet-title">撮影の瞬間だけ、位置情報を使います</h2>
         <p>${Chara.NAME}の成長や限定衣装は、観光スポットの近くで撮ったときにもらえます。それを確かめるために、<b>撮影ボタンを押した瞬間に1回だけ</b>現在地を調べます。</p>
         <ul class="small">
@@ -768,31 +821,97 @@
         <div class="actions">
           <button class="btn" id="geo-yes">位置情報を使う</button>
           <button class="btn ghost" id="geo-no">使わずに撮る</button>
+        </div>` : `
+        <h2 class="sheet-title">チェックインのときだけ、位置情報を使います</h2>
+        <p>スポットの近く（${NEAR_M}m以内）にいるかを確かめるため、<b>「ここに来た」を押したときに1回だけ</b>現在地を調べます。</p>
+        <ul class="small">
+          <li>現在地は外部に送りません。このスマホの中の旅の記録にだけ保存します。</li>
+          <li>「今はやめておく」を選んでも、撮影などほかの機能の設定は変わりません。</li>
+        </ul>
+        <p class="small">このあと、スマホから「位置情報の利用を許可しますか？」と聞かれたら「許可」を選んでください。</p>
+        <div class="actions">
+          <button class="btn" id="geo-yes">位置情報を使う</button>
+          <button class="btn ghost" id="geo-no">今はやめておく</button>
         </div>`;
       openSheet();
       const done = v => { closeSheet(); res(v); };
       $("#geo-yes").addEventListener("click", () => done(true));
-      $("#geo-no").addEventListener("click", () => done(false));
+      $("#geo-no").addEventListener("click", () => done(photo ? false : null));
       // ×や外側を押して閉じたときは「今回は使わない」（次回また聞く）
       $("#sheet .sheet-close").addEventListener("click", () => res(null), { once: true });
       $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") res(null); });
     });
   }
 
-  async function getFix() {
+  // 設定画面の「位置情報を使う」の下に、アプリ内の設定とブラウザの許可を合わせた今の状態を出す
+  // （アプリ内でONでも、ブラウザで拒否されていれば「使えない」と分かるようにする）
+  async function renderGeoStatus() {
+    const el = $("#s-geo-status");
+    if (!el) return;
+    const use = state.settings.useGeo, perm = await geoPermission();
+    if (!el.isConnected) return;
+    let html;
+    if (use === false) html = "OFFです。キャラの成長・限定衣装・チェックイン・混雑アンケートは使えません（撮影・保存・共有はできます）。";
+    else if (perm === "denied") html = `<b class="warn">⚠ ブラウザで、このサイトの位置情報が拒否されています。</b>${use ? "アプリの設定はONですが、" : ""}このままでは位置情報を使えません。次の手順で許可してください。${GEO_BROWSER_HELP}`;
+    else if (use == null) html = "まだ選んでいません（初めて使うときに確認します）。";
+    else if (perm === "granted") html = "ONです（ブラウザでも許可されています）。";
+    else if (perm === "prompt") html = "ONです。初めて使うときに、ブラウザから許可を聞かれます。";
+    else html = "ONです（ブラウザの許可は、使うときに確かめます）。";
+    el.innerHTML = html;
+  }
+  // ブラウザの許可が変わったら（サイトの設定で許可した、など）、設定画面の表示を直す
+  navigator.permissions?.query?.({ name: "geolocation" }).then(p => { p.onchange = () => renderGeoStatus(); }).catch(() => {});
+
+  // ---------- 位置情報の状態 ----------
+  // アプリ内の設定（state.settings.useGeo）と、ブラウザの許可（Chrome などが管理）は別物。両方がそろって初めて使える
+  // ブラウザの許可：granted（許可）／denied（拒否）／prompt（まだ聞いていない）／unknown（調べられない環境）
+  async function geoPermission() {
+    try {
+      if (!navigator.permissions?.query) return "unknown";
+      return (await navigator.permissions.query({ name: "geolocation" })).state;
+    } catch (e) { return "unknown"; }
+  }
+  // 位置が取れなかった理由（reason）：
+  //   app_off＝アプリ内の設定がOFF／browser＝ブラウザで拒否されている／cancel＝説明の画面で「使わない」・閉じた
+  //   unavailable＝位置が取れない（スマホの位置情報がOFFなど）／timeout＝時間切れ
+  // error は前の版と同じ "denied"／"unavailable"（撮影の判定 Fair.judge はこれだけを見る。撮影の動きは変えない）
+  const geoErr = reason => ({ error: ["unavailable", "timeout"].includes(reason) ? "unavailable" : "denied", reason });
+
+  // 本物の現在地を取る（デモ用の撮影場所を選んでいるときは、その位置）
+  async function getFix(purpose = "photo") {
     if (demoSpot === "far") return { lat: R.base.lat - 0.02, lng: R.base.lng - 0.02, acc: 15 };
     if (demoSpot) { const s = R.spots.find(x => x.id === demoSpot); return { lat: s.lat + 0.0003, lng: s.lng, acc: 15 }; }
     if (state.settings.useGeo == null) {
-      const ok = await askGeo();
-      if (ok === null) return { error: "denied" };   // 閉じただけのときは、次回また聞く
+      if (purpose === "survey") return geoErr("cancel");   // アンケートは、アンケート欄の中で先に聞く（askSurveyGeo）
+      const ok = await askGeo(purpose);
+      if (ok === null) return geoErr("cancel");   // 閉じた・今はやめておく：次回また聞く（設定は変えない）
       state.settings.useGeo = ok; Store.save();
     }
-    if (!state.settings.useGeo) return { error: "denied" };
-    if (!navigator.geolocation) return { error: "unavailable" };
+    if (!state.settings.useGeo) return geoErr("app_off");
+    if (!navigator.geolocation) return geoErr("unavailable");
+    // ブラウザで拒否済みなら、聞き直しても確認は出ない（Android の Chrome など）。すぐに理由を返す
+    if (await geoPermission() === "denied") return geoErr("browser");
     return new Promise(res => navigator.geolocation.getCurrentPosition(
       p => { const f = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; noteFix(f); res(f); },
-      e => res({ error: e.code === 1 ? "denied" : "unavailable" }),
+      e => res(geoErr(e.code === 1 ? "browser" : e.code === 3 ? "timeout" : "unavailable")),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }));
+  }
+
+  // 位置が取れなかった・近くにいなかった理由の説明（アンケート欄・チェックインのお知らせで使う）
+  const GEO_BROWSER_HELP = `<ul class="small geo-steps">
+      <li><b>Android（Chrome）</b>：アドレスバーの左のアイコン（⚙ や 🔒）を押す →「権限」または「サイトの設定」→「位置情報」→「許可」→ このページを読み込み直す</li>
+      <li><b>iPhone（Safari）</b>：設定アプリ →「プライバシーとセキュリティ」→「位置情報サービス」→「Safari のWebサイト」→「このAppの使用中」→ このページを読み込み直す</li>
+    </ul><p class="small">※ 手順は機種やバージョンによって少し違うことがあります。</p>`;
+  function geoProblem(p, spot) {
+    switch (p.reason) {
+      case "app_off": return { text: "位置情報がOFFになっています。設定の「位置情報を使う」をONにしてください。" };
+      case "browser": return { text: "ブラウザ（Chrome・Safari など）で、このサイトの位置情報が許可されていません。次の手順で許可してください。", html: GEO_BROWSER_HELP };
+      case "cancel": return { text: "位置情報を使わなかったため、今回は進めませんでした。設定は変わっていません。" };
+      case "timeout": return { text: "現在地の取得に時間がかかりました。空が見える場所で、少し待ってからもう一度お試しください。" };
+      case "inaccurate": return { text: `現在地の誤差が大きいため（約${Math.round(p.acc)}m）、確かめられませんでした。空が見える場所でお試しください。` };
+      case "far": return { text: `「${spot.name}」から約${Math.round(p.d)}m離れています。スポットの近く（${spot.r || NEAR_M}m以内）まで行ってから押してください。` };
+      default: return { text: "現在地をうまく取れませんでした。スマホの位置情報（GPS）がONになっているか確かめて、もう一度お試しください。" };
+    }
   }
 
   async function takePhoto(src) {
@@ -887,15 +1006,24 @@
   }
 
   // ---------- チェックイン（写真を撮らずに「ここに来た」を記録） ----------
-  // そのスポットの近くにいるか（チェックイン・混雑アンケートで使う）。いれば位置、いなければ null（理由を表示）
+  // そのスポットの近くにいるか（チェックイン・混雑アンケートで使う）
+  // 戻り値：{ fix }（近くにいる）または { reason, d, acc }（理由。geoProblem で説明にする）
+  // 距離（スポットの r、なければ150m）と誤差（100m）の制限は、前の版と同じ
+  async function checkNear(spot, purpose, fixIn) {
+    const fix = fixIn || await getFix(purpose);
+    if (fix.error) return { reason: fix.reason || (fix.error === "denied" ? "browser" : "unavailable") };
+    if (fix.acc > ACC_LIMIT) return { reason: "inaccurate", acc: fix.acc };
+    const d = Trips.distM(fix, spot), r = spot.r || NEAR_M;
+    if (d > r) return { reason: "far", d };
+    return { fix };
+  }
+  // チェックイン用：近くにいれば位置、いなければ null（理由をお知らせで表示）
   async function nearSpot(spot, what) {
-    const fix = await getFix();
-    if (fix.error === "denied") { toast(`${what}には位置情報が必要です。設定の「撮影するときに位置情報を使う」をONにしてください`); return null; }
-    if (fix.error) { toast("現在地をうまく取れませんでした。少し待ってから、もう一度お試しください"); return null; }
-    if (fix.acc > 100) { toast(`現在地の誤差が大きいため（約${Math.round(fix.acc)}m）、${what}できませんでした。空が見える場所でお試しください`); return null; }
-    const d = Trips.distM(fix, spot), r = spot.r || 150;
-    if (d > r) { toast(`「${spot.name}」から約${Math.round(d)}m離れています。近くまで行ってから押してください`); return null; }
-    return fix;
+    const c = await checkNear(spot, "checkin");
+    if (c.fix) return c.fix;
+    const p = geoProblem(c, spot);
+    toast(c.reason === "browser" ? `${what}には位置情報が必要です。${p.text.replace("次の手順で許可してください。", "ブラウザのサイトの設定で、位置情報を許可してください")}` : p.text);
+    return null;
   }
 
   async function checkin(spot) {
@@ -1107,7 +1235,8 @@
       <fieldset><legend>文字の大きさ</legend>
         <div class="seg">${sizes.map(([v, l]) => `<button class="btn ghost small ${st.fontScale === v ? "on" : ""}" data-fs="${v}">${l}</button>`).join("")}</div>
       </fieldset>
-      <label class="switch"><input type="checkbox" id="s-geo" ${st.useGeo !== false ? "checked" : ""}> 撮影するときに位置情報を使う（成長・限定衣装に必要）</label>
+      <label class="switch"><input type="checkbox" id="s-geo" ${st.useGeo === true ? "checked" : ""}> 位置情報を使う（キャラの成長・限定衣装・チェックイン・混雑アンケート）</label>
+      <div class="small geo-status" id="s-geo-status" aria-live="polite"></div>
       <label class="switch"><input type="checkbox" id="s-logo" ${st.logo ? "checked" : ""}> 写真の隅にアプリ名を入れる</label>
 
       <h3>使う機能</h3>
@@ -1134,6 +1263,16 @@
         これまでの回答：${Survey.data(state).list.length}件${Survey.data(state).queue.length ? `（送信待ち：${Survey.data(state).queue.length}件）` : ""}</p>
       ${Survey.data(state).list.length ? `<button class="btn ghost small" id="s-survey-clear">回答の記録を消す</button>
       <p class="small" id="s-survey-note" hidden>スマホの中の回答の記録と送信待ちが消えます（送信済みの回答は消えません）。消す場合は、もう一度押してください。</p>` : ""}` : ""}
+
+      ${!RELEASE && on("survey") ? `<h3>開発用：アンケートの試験モード</h3>
+      <p class="small">開発版だけの機能です（公開版にはありません）。本物の現在地の代わりに試験用の位置を選んで、アンケートの画面の動きを確かめられます。
+        距離（${NEAR_M}m）と誤差（${ACC_LIMIT}m）の判定は本物と同じです。試験の回答は試験用の記録にだけ保存し、<b>送信せず、本物の回答の記録・送信待ち・60分の間隔にも入りません</b>。読み込み直すとOFFに戻ります。</p>
+      <label>試験用の位置 <select id="s-test-geo">
+        <option value="">OFF（本物の現在地を使う）</option>
+        ${Object.entries(TEST_GEO).map(([k, l]) => `<option value="${k}" ${testGeo === k ? "selected" : ""}>${esc(l)}</option>`).join("")}
+      </select></label>
+      <p class="small">試験の回答：${(Survey.data(state).test || []).length}件</p>
+      ${(Survey.data(state).test || []).length ? `<button class="btn ghost small" id="s-test-clear">試験の回答を消す</button>` : ""}` : ""}
 
       <h3>データ</h3>
       <p class="small">データは、すべてこのスマホの中だけに保存されます。外部には送りません（地図の画像の読み込みと、混雑アンケートの送信をONにしたときの回答を除く）。</p>
@@ -1175,7 +1314,19 @@
     $("#tab-settings").querySelectorAll("[data-feature]").forEach(c => c.addEventListener("change", () => {
       st.features[c.dataset.feature] = c.checked; Store.save(); applySettings();
     }));
-    $("#s-geo").addEventListener("change", e => { st.useGeo = e.target.checked; Store.save(); });
+    $("#s-geo").addEventListener("change", async e => {
+      st.useGeo = e.target.checked; Store.save();
+      // ONにしたとき、ブラウザでまだ聞いていなければ、ここで許可の確認を出す（拒否済みなら手順を出す）
+      if (st.useGeo && navigator.geolocation && await geoPermission() !== "denied") {
+        await new Promise(res => navigator.geolocation.getCurrentPosition(
+          p => { noteFix({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); res(); }, () => res(),
+          { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }));
+      }
+      renderGeoStatus();
+    });
+    renderGeoStatus();
+    $("#s-test-geo")?.addEventListener("change", e => { testGeo = e.target.value; renderSettings(); });
+    $("#s-test-clear")?.addEventListener("click", () => { Survey.clearTest(state); Store.save(); toast("試験の回答を消しました"); renderSettings(); });
     $("#s-survey-send")?.addEventListener("change", async e => {
       Survey.data(state).send = e.target.checked;
       if (!e.target.checked) Survey.data(state).queue = [];   // OFFにしたら、まだ送っていない分も送らない
@@ -1411,7 +1562,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.18.0";
+  const APP_VERSION = "0.18.1";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
