@@ -84,7 +84,7 @@ const Fair = (() => {
       v.notes.push("位置情報を使っていないため、成長・限定衣装・穴場ボーナスはお休みです。");
       if (!state.flags.deniedNotice) {
         state.flags.deniedNotice = true;
-        v.notes.push("使いたくなったら、設定の「撮影するときに位置情報を使う」をONにしてください（スマホ側で許可を変える必要があることもあります）。");
+        v.notes.push("使いたくなったら、設定の「位置情報を使う」をONにしてください（スマホ側で許可を変える必要があることもあります）。");
       }
       return v;
     }
