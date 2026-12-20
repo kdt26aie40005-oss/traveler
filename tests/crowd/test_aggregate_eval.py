@@ -380,6 +380,30 @@ class TestPacksAndExisting(EvalBase):
                 errs = V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors
                 self.assertTrue(any("crowd" in str(e) or "comfort" in str(e) for e in errs), errs)
 
+    def test_validate_reports_non_string_state_without_crashing(self):
+        # state・asOf が文字列でなくても、点検は止まらず、誤りとして報告する（PR #6 のレビュー）
+        self.put_survey(self.enough(MUSEUM))
+        self.write()
+        good = self.load("park.json")
+        cases = {"配列": ("state", ["qualified"]), "辞書": ("state", {"v": "qualified"}), "数値": ("state", 3),
+                 "null": ("state", None), "真偽値": ("state", True),
+                 "asOf が配列": ("asOf", ["2027-03-01"]), "asOf が数値": ("asOf", 20270301)}
+        for name, (key, value) in cases.items():
+            with self.subTest(name=name):
+                p = json.loads(json.dumps(good))
+                next(s for s in p["spots"] if s["id"] == "museum")["crowd"][key] = value
+                with open(os.path.join(self.ws.packs, "park.json"), "w", encoding="utf-8") as f:
+                    json.dump(p, f, ensure_ascii=False)
+                errs = [str(e) for e in V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors]
+                want = "state は文字列" if key == "state" else "asOf は YYYY-MM-DD"
+                self.assertEqual(sum(want in e for e in errs), 1, errs)
+                # 状態が分からないときは、状態による確かめ（点数の有無・judge との一致）で余計な誤りを出さない
+                self.assertFalse(any("のスポットには点数" in e or "judge.axes.crowd が合いません" in e for e in errs), errs)
+        # 直した後の正しいパックは誤り0
+        with open(os.path.join(self.ws.packs, "park.json"), "w", encoding="utf-8") as f:
+            json.dump(good, f, ensure_ascii=False)
+        self.assertEqual(V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors, [])
+
     def test_10_public_app_is_unchanged(self):
         root = helpers.ROOT
 

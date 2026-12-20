@@ -516,23 +516,32 @@ def check_pack_crowd(packs, rep):
                     rep.err(f, 0, f"{where} の形が違います")
                 else:
                     st = cr.get("state")
-                    if st not in CROWD_AXIS:
+                    # 文字列か確かめてから照合する（配列・辞書だと集合との照合で TypeError になり、点検が止まるため）
+                    if not isinstance(st, str):
+                        rep.err(f, 0, f"{where}：state は文字列（{'・'.join(sorted(CROWD_AXIS))} のどれか）にしてください"
+                                      f"（今は {type(st).__name__}）")
+                    elif st not in CROWD_AXIS:
                         rep.err(f, 0, f"{where}：state「{st}」は使えません")
+                    known = isinstance(st, str) and st in CROWD_AXIS   # 状態が分からないときは、状態による確かめをしない
                     if not (isinstance(cr.get("conf"), int) and not isinstance(cr.get("conf"), bool)
                             and 0 <= cr["conf"] <= 4):
                         rep.err(f, 0, f"{where}：conf は0〜4の整数にしてください")
                     if cr.get("basis") not in ("s", "e", "es", None):
                         rep.err(f, 0, f"{where}：basis は s・e・es のどれかにしてください")
-                    if not C.parse_date(cr.get("asOf") or ""):
+                    as_of = cr.get("asOf")
+                    if not (isinstance(as_of, str) and C.parse_date(as_of)):   # 文字列でないと日付の確かめで止まるため
                         rep.err(f, 0, f"{where}：asOf は YYYY-MM-DD にしてください")
-                    if st in ("provisional", "qualified"):
+                    if not known:
+                        pass
+                    elif st in ("provisional", "qualified"):
                         if not _num(cr.get("c"), 0, 1) or not _num(cr.get("pts"), 0, 35) \
                                 or not (cr.get("ptsS") is None or _num(cr.get("ptsS"), -1000, 35)):
                             rep.err(f, 0, f"{where}：c（0〜1）・pts（0〜35）・ptsS の形が違います")
                     elif any(k in cr for k in ("c", "pts", "ptsS")):
                         rep.err(f, 0, f"{where}：{st} のスポットには点数（c・pts・ptsS）を書きません")
                     j = s.get("judge")
-                    if isinstance(j, dict) and isinstance(j.get("axes"), dict) and j["axes"].get("crowd") != st:
+                    if known and isinstance(j, dict) and isinstance(j.get("axes"), dict) \
+                            and j["axes"].get("crowd") != st:
                         rep.err(f, 0, f"{where}：state と judge.axes.crowd が合いません")
             if "comfort" in s:
                 where = f"スポット {sid} の comfort"
