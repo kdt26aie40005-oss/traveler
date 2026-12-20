@@ -404,6 +404,68 @@ class TestPacksAndExisting(EvalBase):
             json.dump(good, f, ensure_ascii=False)
         self.assertEqual(V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors, [])
 
+    def _crowd_errors(self, good, crowd=None, comfort=None):
+        """模擬パックの museum の crowd・comfort を差し替えて validate し、crowd・comfort の誤りだけを返す"""
+        p = json.loads(json.dumps(good))
+        s = next(x for x in p["spots"] if x["id"] == "museum")
+        if crowd is not None:
+            s["crowd"] = crowd
+            s["judge"]["axes"]["crowd"] = crowd["state"] if isinstance(crowd.get("state"), str) else "nodata"
+        if comfort is not None:
+            s["comfort"] = comfort
+        with open(os.path.join(self.ws.packs, "park.json"), "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        errs = V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors
+        return [str(e) for e in errs if "の crowd" in str(e) or "の comfort" in str(e)]
+
+    def test_validate_state_conf_basis_and_comfort_bool(self):
+        # 状態と信頼度の組み合わせ・点数のある状態の basis・快適度の真偽値（PR #6 の最終レビュー）
+        self.put_survey(self.enough(MUSEUM))
+        self.write()
+        good = self.load("park.json")
+        base = {"conf": 3, "basis": "s", "asOf": "2027-03-01", "c": 0.3, "pts": 24.5, "ptsS": 22.0}
+        nodata = {"state": "nodata", "conf": 0, "basis": None, "asOf": "2027-03-01"}
+        ok_comfort = {"wd": {"am": [80, 2], "day": None, "pm": None}, "off": {"am": None, "day": [33, 1], "pm": None}}
+        # 正しい組み合わせは誤りにしない
+        for name, cr in (("データなし0", nodata), ("参考情報あり1", dict(nodata, state="reference", conf=1, basis="s")),
+                         ("参考情報あり・basis なし", dict(nodata, state="reference", conf=1)),
+                         ("暫定評価2", dict(base, state="provisional", conf=2, ptsS=None, basis="e")),
+                         ("暫定評価3", dict(base, state="provisional")), ("暫定評価4", dict(base, state="provisional", conf=4)),
+                         ("評価条件を満たす3", dict(base, state="qualified")),
+                         ("評価条件を満たす4", dict(base, state="qualified", conf=4, basis="es"))):
+            with self.subTest(ok=name):
+                self.assertEqual(self._crowd_errors(good, cr, ok_comfort), [])
+        # 不正な組み合わせ：それぞれ誤りがちょうど1件（そこから派生する誤りを重ねて出さない）
+        bad = {
+            "評価条件を満たすのに信頼度1": (dict(base, state="qualified", conf=1), "conf は 3・4"),
+            "評価条件を満たすのに信頼度2": (dict(base, state="qualified", conf=2), "conf は 3・4"),
+            "暫定評価なのに信頼度1": (dict(base, state="provisional", conf=1), "conf は 2・3・4"),
+            "参考情報ありなのに信頼度3": (dict(nodata, state="reference", conf=3), "conf は 1"),
+            "データなしなのに信頼度1": (dict(nodata, conf=1), "conf は 0"),
+            "暫定評価なのに basis なし": (dict(base, state="provisional", basis=None), "basis（s・e・es）が要ります"),
+            "評価条件を満たすのに basis なし": (dict(base, state="qualified", basis=None), "basis（s・e・es）が要ります"),
+            "信頼度が真偽値": (dict(base, state="qualified", conf=True), "conf は0〜4の整数"),
+            "信頼度が範囲の外": (dict(base, state="qualified", conf=7), "conf は0〜4の整数"),
+        }
+        for name, (cr, want) in bad.items():
+            with self.subTest(bad=name):
+                errs = self._crowd_errors(good, cr, ok_comfort)
+                self.assertEqual(len(errs), 1, errs)
+                self.assertIn(want, errs[0])
+        # 快適度の点数・信頼度に true・false が入っていたら誤り（数として受け付けない）
+        for name, x in (("点数 true", [True, 1]), ("点数 false", [False, 1]), ("信頼度 true", [80, True]),
+                        ("信頼度 false", [80, False]), ("点数が小数", [80.5, 1])):
+            with self.subTest(comfort=name):
+                cf = json.loads(json.dumps(ok_comfort))
+                cf["wd"]["am"] = x
+                errs = self._crowd_errors(good, nodata, cf)
+                self.assertEqual(len(errs), 1, errs)
+                self.assertIn("comfort", errs[0])
+        # 正しいパックに戻すと誤り0（集計が書いたそのままのパック）
+        with open(os.path.join(self.ws.packs, "park.json"), "w", encoding="utf-8") as f:
+            json.dump(good, f, ensure_ascii=False)
+        self.assertEqual(V.validate(crowd_dir=self.ws.crowd, packs_dir=self.ws.packs).errors, [])
+
     def test_10_public_app_is_unchanged(self):
         root = helpers.ROOT
 

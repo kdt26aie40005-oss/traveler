@@ -233,6 +233,32 @@ def _trustworthy(e):
     return e["R"] is not None and e["R"] > 0 and e["F"] is not None and e["M"] is not None
 
 
+def _lineages(usable):
+    """同じ数字の系統（設計書⑤「同じ数字の転載と、異なる年度の扱い」）にまとめる。
+    つながりとみなすのは、sources.csv の origin_source_id（転載の元）と、同じ情報源（sourceId）だけ。
+    名前・指標・値が似ていることから「同じ施設の数字」と推測してまとめることはしない。
+    まとめるのは同じ指標（metric）で、期間の終わりの日（refDate）が分かっている物だけ。
+    refDate が分からない物は、どの期間か確かめられないのでまとめない（aggregate.py からは、refDate のない
+    外部情報は先に excluded になるので、ここまで来ない）。戻り値：系統ごとの一覧（2つ以上ある物だけ）"""
+    parent = {}
+
+    def root(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for e in usable:
+        if e.get("origin"):
+            parent[root(e["sourceId"])] = root(e["origin"])   # 転載と元を同じ系統にする（元を使えなくても、同じ元の転載どうしはつながる）
+    groups = {}
+    for e in usable:
+        if e.get("refDate"):
+            groups.setdefault((root(e["sourceId"]), e.get("metric")), []).append(e)
+    return [g for g in groups.values() if len(g) > 1]
+
+
 def external_part(items, p):
     """外部情報の部分。items の各要素：
       sourceId・metric・kind（V の種類。使えなければ None）・c（0〜1。換算できなければ None）・
@@ -271,10 +297,22 @@ def external_part(items, p):
             e["n"] = min(p["eval_ext_cap_source"], p["eval_ext_k"] * R * F * e["M"] * e["V"])
             usable.append(e)
         out.append(e)
-    ids = {e["sourceId"] for e in usable}
-    for e in usable:   # 転載：元の情報源の値があれば、元の方だけを使う
-        if e.get("origin") and e["origin"] in ids:
-            e.update(n=0.0, reason=f"転載（元の情報源 {e['origin']} の値を使う）", role="info")
+    for group in _lineages(usable):
+        # 同じ数字の系統（転載と元）で同じ指標なら、元か転載かによらず一番新しい期間（refDate）の値だけを使う
+        # （古い元と新しい転載を同時に入れない）。同じ期間なら元の情報源の値を使う（転載は外す）。
+        # 使えない元（信頼性C・5年超など）はここに入らないので、そのときは転載を使える
+        ids = {e["sourceId"] for e in group}
+        newest = max(e["refDate"] for e in group)
+        best = max((e for e in group if e["refDate"] == newest),
+                   key=lambda e: (e.get("origin") not in ids, e["n"], e["sourceId"]))   # 同じ期間なら元を優先
+        for e in group:
+            if e is best:
+                continue
+            if e["refDate"] == newest:
+                why = f"転載（元の情報源 {best['sourceId']} の同じ期間の値を使う）"
+            else:
+                why = f"同じ数字の系統の古い期間（新しい期間 {newest} の {best['sourceId']} の値だけを使う）"
+            e.update(n=0.0, reason=why, role="info")
     fams = {}
     for e in usable:   # 同じ数え方の仲間（family）は、一番重い物だけ
         if e["n"] > 0 and e.get("family"):
@@ -364,6 +402,10 @@ def evaluate(answers, ext_items, pi, p, hours_notes=()):
         flags.append("old_external")
     if S and S["days"] < p["eval_l2_days"]:
         flags.append("few_answers")
+    if S and len(S["seasons"]) == 1:
+        # 季節の偏りあり（設計書⑤「季節の偏り」：回答が1つの季節だけなら記録して、段階4にしない）。
+        # 段階4にしないのは survey_level の季節の数の条件。ここは記録だけで、評価値・状態は変えない
+        flags.append("season_bias")
     if conflict:
         flags.append("conflict")
     return {"state": state, "label": label, "result": result, "level": level,

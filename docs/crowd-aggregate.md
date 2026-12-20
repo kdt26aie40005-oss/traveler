@@ -64,7 +64,7 @@ python tools/crowd/aggregate.py --store <保存先>
 | `crowd` | 混雑の外部情報（入場者数など）。情報源・指標・曜日の種類・時間帯ごとに、**一番新しい期間の値を1つだけ** |
 | `photo`・`review`・`official` | 写真・口コミ・公式の情報量。情報源・指標ごとに1つ |
 | `newest`・`freshness` | 一番新しい情報の日付と、一番新しい物の新しさ |
-| `crowdAxis` | 混雑の状態。4a では `nodata`（データなし）か `reference`（参考情報あり：外部情報だけ） |
+| `crowdAxis` | 混雑の状態。4a では `nodata`（データなし）か `reference`（参考情報あり：外部情報だけ）。段階4bからは、アンケートと合わせた評価の4つの状態 `nodata`（データなし）・`reference`（参考情報あり）・`provisional`（暫定評価）・`qualified`（評価条件を満たす）のどれか（[crowd-evaluation.md](crowd-evaluation.md) の3章） |
 | `missing` | 足りない物の文（judge の missing と同じ） |
 
 各値には、情報源（`sourceId`・`reliability`・`sourceStatus`）、取得（`fetchId`・`fetchedAt`）、期間（`periodStart`・`periodEnd`）、

@@ -14,6 +14,7 @@ import crowd_eval as E
 P = C.load_eval_params(os.path.join(helpers.FIXTURES, "crowd"))
 TODAY = date(2027, 3, 1)
 PI, _ = E.pi_weights({"open": [9, 17]})
+REF = "2026-03-31"   # 外部情報の期間の終わりの日（転載のテストで、元と転載が同じ期間であることを表す）
 
 
 def ans(age, seg, crowds, season="winter", comfort=None):
@@ -322,8 +323,25 @@ class TestConfidence(unittest.TestCase):
             rows += ans(1 + i * 7, seg, [1], season="winter" if i < 8 else "autumn")
         e = ev(rows)
         self.assertEqual(e["level"], 4)
-        e = ev([dict(a, season="winter") for a in rows])
-        self.assertEqual(e["level"], 3)   # 季節が1つだけなら段階4にしない
+        self.assertNotIn("season_bias", e["flags"])   # 季節が2つなら印を付けない
+        one = ev([dict(a, season="winter") for a in rows])
+        self.assertEqual(one["level"], 3)   # 季節が1つだけなら段階4にしない
+        self.assertIn("season_bias", one["flags"])   # 季節の偏りありを記録する（設計書⑤）
+        # 印は記録だけ：季節のほかが同じなら、評価値・点数・状態・足りない物は変わらない
+        for k in ("c", "score", "scoreS", "state", "result", "missing", "basis"):
+            self.assertEqual(one[k], e[k], k)
+
+    def test_season_bias_flag(self):
+        self.assertNotIn("season_bias", ev()["flags"])                                # 回答なし
+        self.assertNotIn("season_bias", ev(items=[ext("daily")])["flags"])           # 外部情報だけ
+        self.assertIn("season_bias", ev(CASE1)["flags"])                              # 回答1日分（季節1つ）
+        two = ans(5, "off-day", [2]) + ans(100, "wd-day", [2], season="autumn")
+        self.assertNotIn("season_bias", ev(two)["flags"])                             # 季節2つ
+        # 設計書の見本（季節は表にないので、テストの回答はすべて冬）：印のほかは今までと同じ値
+        for answers in (CASE1, CASE2, CASE6, SCEN_B, SCEN_C, SCEN_D):
+            with self.subTest(n=len(answers)):
+                e = ev(answers)
+                self.assertEqual([x for x in e["flags"] if x == "season_bias"], ["season_bias"])
 
     def test_external_only_is_at_most_2_and_never_qualified(self):
         e = ev(items=[ext("hourly", sid="a"), ext("hourly", sid="b"), ext("daily", sid="c")])
@@ -375,11 +393,85 @@ class TestExternal(unittest.TestCase):
 
     def test_family_and_origin(self):
         part = E.external_part([ext("daily", sid="city", family="f1"), ext("yearly", sid="museum", family="f1"),
-                                ext("hourly", sid="copy", origin="orig"), ext("daily", sid="orig")], P)
+                                ext("hourly", sid="copy", origin="orig", refDate=REF),
+                                ext("daily", sid="orig", refDate=REF)], P)
         used = {i["sourceId"] for i in part["items"] if i["used"]}
         self.assertEqual(used, {"city", "orig"})
         self.assertIn("family", [i for i in part["items"] if i["sourceId"] == "museum"][0]["reason"])
         self.assertIn("転載", [i for i in part["items"] if i["sourceId"] == "copy"][0]["reason"])
+
+    def _roles(self, items):
+        part = E.external_part(items, P)
+        return {i["sourceId"]: (i["role"], round(i["n"], 2)) for i in part["items"]}, part
+
+    def test_origin_same_period_uses_origin_only(self):
+        # ① 同じ指標・同じ期間の転載：元の情報源の値だけを使う（設計書⑤）
+        r, part = self._roles([ext("daily", sid="orig", refDate=REF),
+                               ext("daily", sid="copy", origin="orig", refDate=REF)])
+        self.assertEqual(r, {"orig": ("used", 4.0), "copy": ("info", 0.0)})
+        self.assertIn("同じ期間", part["items"][1]["reason"])
+        # 名前の並びや重みによらず元を使う（転載の方が名前が後ろ・重みが重いときも）
+        r, _ = self._roles([ext("daily", sid="a-orig", refDate=REF, rel="B"),
+                            ext("daily", sid="z-copy", origin="a-orig", refDate=REF)])
+        self.assertEqual({k: v[0] for k, v in r.items()}, {"a-orig": "used", "z-copy": "info"})
+        # 元の情報源がない・元の値が使えない（信頼性C・5年超）ときは、転載を使える
+        r, _ = self._roles([ext("daily", sid="copy", origin="nowhere", refDate=REF)])
+        self.assertEqual(r["copy"][0], "used")
+        for name, kw in (("信頼性C", {"rel": "C"}), ("5年超", {"age": 5.5})):
+            with self.subTest(name=name):
+                r, _ = self._roles([ext("daily", sid="orig", refDate=REF, **kw),
+                                    ext("daily", sid="copy", origin="orig", refDate=REF)])
+                self.assertEqual((r["orig"][0], r["copy"][0]), ("excluded", "used"))
+
+    def test_lineage_uses_newest_period_only(self):
+        # ② 同じ数字の系統（元と転載）・同じ指標で期間が違う：元か転載かによらず、一番新しい期間の値だけ
+        old, new = "2022-09-01", "2026-09-01"
+        # 元が古く（4.5年前）、転載が新しい（半年前）：古い元は外し、新しい転載だけを使う
+        r, part = self._roles([ext("daily", sid="orig", age=4.5, refDate=old),
+                               ext("daily", sid="copy", origin="orig", age=0.5, refDate=new)])
+        self.assertEqual(r, {"orig": ("info", 0.0), "copy": ("used", 4.0)})
+        self.assertIn("古い期間", part["items"][0]["reason"])
+        self.assertEqual((round(part["n"], 2), part["level"]), (4.0, 2))   # 新しい日別の情報（F＝1）だけ
+        # 元が新しく、転載が古い：新しい元だけ
+        r, _ = self._roles([ext("daily", sid="orig", age=0.5, refDate=new),
+                            ext("daily", sid="copy", origin="orig", age=4.5, refDate=old)])
+        self.assertEqual(r, {"orig": ("used", 4.0), "copy": ("info", 0.0)})
+        # 同じ情報源の異なる年度：一番新しい年度だけ
+        r, part = self._roles([ext("daily", sid="museum", age=3.0, refDate="2024-03-31"),
+                               ext("daily", sid="museum", age=1.0, refDate="2026-03-31")])
+        self.assertEqual([(i["refDate"], i["role"]) for i in part["items"]],
+                         [("2024-03-31", "info"), ("2026-03-31", "used")])
+        # 転載の転載（元→転載→その転載）もつながる。同じ元を写した転載どうしも1つとして数える
+        r, _ = self._roles([ext("daily", sid="orig", age=3.0, refDate="2024-03-31"),
+                            ext("daily", sid="copy1", origin="orig", age=2.0, refDate="2025-03-31"),
+                            ext("daily", sid="copy2", origin="copy1", age=1.0, refDate="2026-03-31")])
+        self.assertEqual({k: v[0] for k, v in r.items()}, {"orig": "info", "copy1": "info", "copy2": "used"})
+        r, _ = self._roles([ext("daily", sid="copyA", origin="gone", refDate=REF),
+                            ext("daily", sid="copyB", origin="gone", refDate=REF)])
+        self.assertEqual(sorted(v[0] for v in r.values()), ["info", "used"])
+
+    def test_lineage_never_merges_unrelated_items(self):
+        # ③ 施設・指標・期間の対応が確かめられないときは、推測で同じ施設の数字にしない
+        both = lambda r: (r["a"][0], r["b"][0])
+        # 別の情報源（転載の関係がない）：同じ指標・別の期間でも、同じ期間でも、どちらも使う
+        for name, ra, rb in (("別の期間", "2024-03-31", REF), ("同じ期間", REF, REF)):
+            with self.subTest(name=name):
+                r, _ = self._roles([ext("daily", sid="a", age=3.0, refDate=ra), ext("daily", sid="b", refDate=rb)])
+                self.assertEqual(both(r), ("used", "used"))
+        # 転載の元ではない別の情報源（転載の元は別の所）
+        r, _ = self._roles([ext("daily", sid="a", refDate=REF), ext("daily", sid="b", origin="nowhere", refDate=REF)])
+        self.assertEqual(both(r), ("used", "used"))
+        # 指標が違う（元と転載でも、別の数字として扱う）
+        for name, ra, rb in (("同じ期間", REF, REF), ("別の期間", "2024-03-31", REF)):
+            with self.subTest(metric=name):
+                r, _ = self._roles([dict(ext("daily", sid="a", refDate=ra, age=3.0), metric="visitors"),
+                                    dict(ext("daily", sid="b", origin="a", refDate=rb), metric="other")])
+                self.assertEqual(both(r), ("used", "used"))
+        # 期間の終わりの日（refDate）が分からない：どの期間か確かめられないので、系統にまとめない
+        for name, ra, rb in (("転載に refDate なし", REF, None), ("元に refDate なし", None, REF), ("両方なし", None, None)):
+            with self.subTest(refDate=name):
+                r, _ = self._roles([ext("daily", sid="a", refDate=ra), ext("daily", sid="b", origin="a", refDate=rb)])
+                self.assertEqual(both(r), ("used", "used"))
 
     def test_not_convertible_counts_as_info_only(self):
         e = ev(items=[ext(None, c=None, reason="人数は換算していない", countAsInfo=True)])
@@ -417,7 +509,7 @@ class TestExternal(unittest.TestCase):
 
     def test_roles(self):
         part = E.external_part([ext("daily", sid="city", family="f1"), ext("yearly", sid="museum", family="f1"),
-                                ext("hourly", sid="copy", origin="orig"), ext("daily", sid="orig"),
+                                ext("hourly", sid="copy", origin="orig", refDate=REF), ext("daily", sid="orig", refDate=REF),
                                 ext("yearly", rel="C", sid="c")], P)
         roles = {i["sourceId"]: i["role"] for i in part["items"]}
         self.assertEqual(roles, {"city": "used", "museum": "info", "copy": "info", "orig": "used", "c": "excluded"})

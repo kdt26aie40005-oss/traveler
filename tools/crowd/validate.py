@@ -501,6 +501,15 @@ def _num(v, lo, hi):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
 
 
+def _int(v, lo, hi):
+    """lo〜hi の整数か（真偽値は整数として受け付けない）"""
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+# 状態ごとに使える信頼度（設計書⑤の4つの状態：データなし0／参考情報あり1／暫定評価2以上／評価条件を満たす3以上）
+CONF_BY_STATE = {"nodata": {0}, "reference": {1}, "provisional": {2, 3, 4}, "qualified": {3, 4}}
+
+
 def check_pack_crowd(packs, rep):
     """段階4b：地域パックの crowd・comfort の形（集計 aggregate.py が書く。今のアプリは読まない）。
     参考情報あり・データなしのスポットに点数があれば誤り（画面に点数を出さない約束）"""
@@ -523,11 +532,19 @@ def check_pack_crowd(packs, rep):
                     elif st not in CROWD_AXIS:
                         rep.err(f, 0, f"{where}：state「{st}」は使えません")
                     known = isinstance(st, str) and st in CROWD_AXIS   # 状態が分からないときは、状態による確かめをしない
-                    if not (isinstance(cr.get("conf"), int) and not isinstance(cr.get("conf"), bool)
-                            and 0 <= cr["conf"] <= 4):
+                    conf = cr.get("conf")
+                    conf_ok = _int(conf, 0, 4)
+                    if not conf_ok:
                         rep.err(f, 0, f"{where}：conf は0〜4の整数にしてください")
-                    if cr.get("basis") not in ("s", "e", "es", None):
+                    elif known and conf not in CONF_BY_STATE[st]:
+                        # 状態と信頼度の組み合わせ（設計書⑤の4つの状態）。conf の形が違うときは重ねて出さない
+                        want = "・".join(str(x) for x in sorted(CONF_BY_STATE[st]))
+                        rep.err(f, 0, f"{where}：state「{st}」の conf は {want} のどれかです（今は {conf}）")
+                    basis = cr.get("basis")
+                    if basis not in ("s", "e", "es", None):
                         rep.err(f, 0, f"{where}：basis は s・e・es のどれかにしてください")
+                    elif known and st in ("provisional", "qualified") and basis is None:
+                        rep.err(f, 0, f"{where}：点数のある state「{st}」では basis（s・e・es）が要ります")
                     as_of = cr.get("asOf")
                     if not (isinstance(as_of, str) and C.parse_date(as_of)):   # 文字列でないと日付の確かめで止まるため
                         rep.err(f, 0, f"{where}：asOf は YYYY-MM-DD にしてください")
@@ -553,8 +570,9 @@ def check_pack_crowd(packs, rep):
                         ok = False
                         continue
                     for x in v.values():
-                        if x is not None and not (isinstance(x, list) and len(x) == 2 and isinstance(x[0], int)
-                                                  and 0 <= x[0] <= 100 and isinstance(x[1], int) and 0 <= x[1] <= 3):
+                        # 真偽値（true・false）は数として受け付けない（Python では True も int の仲間のため _int で確かめる）
+                        if x is not None and not (isinstance(x, list) and len(x) == 2 and _int(x[0], 0, 100)
+                                                  and _int(x[1], 0, 3)):
                             ok = False
                 if not ok:
                     rep.err(f, 0, f"{where}：{{\"wd\":{{\"am\":[点数0〜100, 信頼度0〜3] か null, ...}}, \"off\":{{...}}}} の形にしてください")
