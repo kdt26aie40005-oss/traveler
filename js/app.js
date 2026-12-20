@@ -53,6 +53,7 @@
   let current = "home";
   function showTab(name) {
     current = name;
+    settleSurvey();   // 撮影後のカードで快適度を聞いている途中なら、快適度なしで確定する
     document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
     document.querySelectorAll(".tabbar button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === name ? "page" : "false"));
     if (name === "home") renderHome();
@@ -150,6 +151,7 @@
     if (!navigator.geolocation) return toast("この端末では位置情報が使えません");
     navigator.geolocation.getCurrentPosition(p => {
       const here = { lat: p.coords.latitude, lng: p.coords.longitude };
+      noteFix({ ...here, acc: p.coords.accuracy });   // アンケートを上に出すかの判定にだけ使う（メモリの中だけ）
       if (distM(here, R.base) > 15000) {
         toast(`${R.name}から離れているため、${R.base.name}からの距離で表示します`);
         return;
@@ -165,8 +167,12 @@
     const alts = alternatives(s, viewHour, 3);
     const trend = Crowd.trend(s);
     const gq = encodeURIComponent(`${s.name} ${R.name}`);
+    settleSurvey();   // 前のスポットで快適度を聞いている途中なら、快適度なしで確定する
+    // 近くにいると分かっているときは、アンケートを画面の上の方に出す（答えやすくする）
+    const svTop = on("survey") && surveyNear(s);
     $("#sheet-body").innerHTML = `
       <h2 class="sheet-title">${esc(s.name)} ${s.famous ? '<span class="tag">有名</span>' : '<span class="tag tag-hidden">穴場</span>'}</h2>
+      ${svTop ? `<section class="survey" id="survey"></section>` : ""}
       <p>${esc(s.desc)}</p>
       <p class="small">営業・参拝の目安：${fmtH(s.open[0])}〜${fmtH(s.open[1])}${s.hoursGuess ? "（未確認・公式の情報で確かめてください）" : ""}／${esc(origin.name)}から徒歩${walkMin(origin, s)}分
       ${s.facilities.length ? `<br>設備：${s.facilities.map(esc).join("・")}` : ""}</p>
@@ -175,7 +181,7 @@
         <ul class="trend">${trend.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
         <p class="small">一般的な傾向で、確実ではありません。お祭りやイベントの日は、ふだんより混むことがあります。正確な今の混雑は、Googleマップで確かめてください。</p>` : ""}
 
-      ${on("survey") ? `<section class="survey" id="survey"></section>` : ""}
+      ${on("survey") && !svTop ? `<section class="survey" id="survey"></section>` : ""}
       ${on("predict") ? `<section class="pred" id="pred"></section>` : ""}
 
       ${alts.length ? `<h3>歩いて行ける穴場</h3><ul class="cards">${alts.map(a => `<li class="card"><button class="card-main" data-spot="${a.s.id}">
@@ -198,30 +204,55 @@
   }
 
   // ---------- 混雑アンケート ----------
-  function renderSurvey(s, done) {
-    const el = $("#survey");
+  // アンケート専用の「最後に取れた本物の現在地」（メモリの中だけ。保存も送信もしない。state.lastFix とは別）
+  // 10分以内・誤差100m以下で、スポットから150m以内なら、詳細画面の上にアンケートを出す（撮影後のカードも同じ条件）
+  const SURVEY_FIX_MIN = 10, SURVEY_FIX_ACC = 100;
+  let surveyFix = null;
+  const noteFix = f => { if (f && !f.error && f.acc != null) surveyFix = { lat: f.lat, lng: f.lng, acc: f.acc, t: Date.now() }; };
+  // デモ用の撮影場所・時刻を選んでいる間は、アンケートを出さない・記録しない・送らない（現地にいない回答が混ざらないように）
+  const demoOn = () => !!(demoSpot || demoTime);
+  function surveyNear(s) {
+    const f = surveyFix;
+    return !!f && !demoOn() && Date.now() - f.t <= SURVEY_FIX_MIN * 60000 && f.acc <= SURVEY_FIX_ACC && distM(f, s) <= (s.r || 150);
+  }
+  // 快適度を聞いている途中の回答を「快適度なし」で確定して、送る（画面を閉じた・タブを変えたとき）
+  function settleSurvey() {
+    if (!Survey.closeOpen(state)) return;
+    Store.save();
+    Survey.flush(state).then(n => { if (n) Store.save(); });
+  }
+  const lvMarks = v => `<span class="sv-n" aria-hidden="true">${"●".repeat(v)}${"○".repeat(5 - v)}</span>`;
+
+  // el：アンケートを出す場所（詳細画面の #survey、撮影後の #cam-survey）
+  function renderSurvey(s, done, el = $("#survey")) {
     if (!el) return;
+    const card = el.id === "cam-survey";
+    if (demoOn()) {
+      el.innerHTML = card ? "" : `<h3>いまの混み具合</h3>
+        <p class="small">デモ用の撮影場所・時刻を選んでいる間は、混雑アンケートはお休みです（カメラの画面の「デモ用」で「実際の現在地を使う」「今の時刻」に戻すと答えられます）。</p>`;
+      return;
+    }
     const wait = Survey.waitMin(state, s.id);
     if (done) {
-      el.innerHTML = `<h3>いまの混み具合</h3>
+      el.innerHTML = `<h3>${card ? `${esc(s.name)}の混み具合` : "いまの混み具合"}</h3>
         ${on("chara") ? `<div class="buddy small-buddy"><div class="buddy-pic">${Chara.svg(state)}</div>
           <span class="buddy-say">「${esc(Survey.thanks(Survey.data(state).list.length))}」</span></div>` : `<p>ありがとうございました。</p>`}
         <p class="small">${esc(done)}</p>`;
       return;
     }
-    el.innerHTML = `<h3>いまの混み具合を教えてください</h3>
+    el.innerHTML = `<h3>${card ? `${esc(s.name)}の、いまの混み具合は？` : "いまの混み具合を教えてください"}</h3>
       ${wait ? `<p class="small">このスポットには少し前に答えてもらいました。あと${wait}分ほどたつと、また答えられます。</p>`
-      : `<p class="small">近くにいるときだけ答えられます。答えは、混雑予測をよくするために使います。</p>
-        <div class="survey-btns">${Survey.LEVELS.map(l => `<button class="btn ghost survey-btn" data-lv="${l.v}"><span class="sv-n" aria-hidden="true">${"●".repeat(l.v)}${"○".repeat(5 - l.v)}</span>${esc(l.label)}</button>`).join("")}</div>`}`;
-    el.querySelectorAll("[data-lv]").forEach(b => b.addEventListener("click", () => answerSurvey(s, +b.dataset.lv)));
+      : `<p class="small">${card ? "1回押すだけです。答えなくてもかまいません。" : "近くにいるときだけ答えられます。"}答えは、混雑の情報をよくするために使います。</p>
+        <div class="survey-btns">${Survey.LEVELS.map(l => `<button class="btn ghost survey-btn" data-lv="${l.v}">${lvMarks(l.v)}${esc(l.label)}</button>`).join("")}</div>`}`;
+    el.querySelectorAll("[data-lv]").forEach(b => b.addEventListener("click", () => answerSurvey(s, +b.dataset.lv, el)));
   }
 
   // 初めて答えるときだけ、送るかどうかを聞く（答えは設定から変えられる）
-  function askSurveySend(s, level) {
-    $("#survey").innerHTML = `<h3>回答を送ってもいいですか？</h3>
-      <p>送ってもらった回答は、みんなの混雑予測をよくするために使います。</p>
+  function askSurveySend(s, level, el) {
+    el.innerHTML = `<h3>回答を送ってもいいですか？</h3>
+      <p>送ってもらった回答は、みんなの混雑の情報をよくするために使います。</p>
       <ul class="small">
-        <li>送るのは：地域・スポット・日時・混み具合・天気予報・アプリの予測・アプリの版</li>
+        <li>送るのは：地域・スポット・日時・混み具合・過ごしやすさ（答えたときだけ）・天気予報・アプリの予測・アプリの版</li>
         <li><b>現在地・名前など、あなたを特定する情報は送りません。</b>近くにいるかの確認は、スマホの中だけで行います。</li>
         <li>送らない場合も、回答はスマホの中に記録されます。設定からいつでも変えられます。</li>
       </ul>
@@ -229,26 +260,53 @@
         <button class="btn" id="sv-yes">送って協力する</button>
         <button class="btn ghost" id="sv-no">送らずにスマホにだけ保存</button>
       </div>`;
-    const go = send => { Survey.data(state).send = send; Store.save(); answerSurvey(s, level); };
-    $("#sv-yes").addEventListener("click", () => go(true));
-    $("#sv-no").addEventListener("click", () => go(false));
+    const go = send => { Survey.data(state).send = send; Store.save(); answerSurvey(s, level, el); };
+    el.querySelector("#sv-yes").addEventListener("click", () => go(true));
+    el.querySelector("#sv-no").addEventListener("click", () => go(false));
   }
 
-  async function answerSurvey(s, level) {
-    if (Survey.waitMin(state, s.id)) return renderSurvey(s);
-    if (Survey.data(state).send === null) return askSurveySend(s, level);
-    const fix = await nearSpot(s, "回答");
-    if (!fix) return renderSurvey(s);   // 答えられなかったときは、ボタンの画面に戻す
+  async function answerSurvey(s, level, el = $("#survey")) {
+    if (demoOn()) return renderSurvey(s, null, el);
+    if (Survey.waitMin(state, s.id)) return renderSurvey(s, null, el);
+    if (Survey.data(state).send === null) return askSurveySend(s, level, el);
+    // 近くにいることを確かめたばかりなら（10分以内・誤差100m以下・150m以内）、位置を取り直さない
+    const fix = surveyNear(s) ? surveyFix : await nearSpot(s, "回答");
+    if (!fix || demoOn()) return renderSurvey(s, null, el);   // 答えられなかったときは、ボタンの画面に戻す
     const now = new Date();
     const h = now.getHours();
     const wx = navigator.onLine ? await Predict.weather(R, now) : null;
     const w = wx?.[h];
     const p = R.model ? Predict.estimate(R.model, s, now, h + 0.5, w || {}) : null;
-    Survey.record(state, {
+    // 初めての位置情報の説明の画面で、詳細画面が閉じられていたら開き直す（快適度を聞けるように）
+    if (!el.isConnected && el.id === "survey") { openSpot(s.id); el = $("#survey") || el; }
+    // 混み具合を押した時点で記録する（このあと快適度の画面を閉じても、この回答は残る）
+    const a = Survey.record(state, {
       region: R.id, spot: s.id, t: now.getTime(), level,
       weather: w?.rain ? "雨" : "", temp: w?.temp != null ? Math.round(w.temp * 10) / 10 : "",
       pred: p ? p.level.key : "", version: APP_VERSION
     });
+    Store.save();
+    if (!el.isConnected) {   // 位置情報の説明の画面などで、アンケートの画面が閉じられていたとき
+      settleSurvey();
+      return toast("混み具合を記録しました。ありがとうございます");
+    }
+    askComfort(s, a, el);
+  }
+
+  // 快適度（任意）：押すか「答えずに終わる」で確定。どちらでも混み具合の回答はもう記録してある
+  function askComfort(s, a, el) {
+    const lv = Survey.LEVELS.find(l => l.v === a.level);
+    el.innerHTML = `<h3>過ごしやすさも教えてください（任意）</h3>
+      <p class="small">混み具合「${esc(lv.label)}」を記録しました。よければ、いまの過ごしやすさも1つ選んでください。答えなくてもかまいません。</p>
+      <div class="survey-btns">${Survey.COMFORT.map(c => `<button class="btn ghost survey-btn" data-cf="${c.v}">${lvMarks(c.v)}${esc(c.label)}</button>`).join("")}</div>
+      <div class="actions"><button class="btn ghost small" id="sv-skip">答えずに終わる</button></div>`;
+    const key = { spot: a.spot, t: a.t };
+    el.querySelectorAll("[data-cf]").forEach(b => b.addEventListener("click", () => finishSurvey(s, key, +b.dataset.cf, el)));
+    el.querySelector("#sv-skip").addEventListener("click", () => finishSurvey(s, key, null, el));
+  }
+
+  async function finishSurvey(s, key, comfort, el) {
+    Survey.setComfort(state, key, comfort);
     Store.save();
     const sv = Survey.data(state);
     let msg = "スマホにだけ保存しました（送信はOFFです。設定から変えられます）。";
@@ -257,7 +315,7 @@
       else msg = (await Survey.flush(state)) ? "送信しました。" : "電波が戻ったら、まとめて送ります。";
       Store.save();
     }
-    renderSurvey(s, msg);
+    renderSurvey(s, msg, el);
   }
 
   // ---------- 混雑予測（試作・公開時は隠す） ----------
@@ -301,7 +359,7 @@
   const fmtH = h => h >= 24 ? "終日" : `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
 
   function openSheet() { $("#sheet").hidden = false; $("#sheet .sheet-inner").scrollTop = 0; document.body.classList.add("noscroll"); }
-  function closeSheet() { $("#sheet").hidden = true; document.body.classList.remove("noscroll"); }
+  function closeSheet() { $("#sheet").hidden = true; document.body.classList.remove("noscroll"); settleSurvey(); }
   $("#sheet .sheet-close").addEventListener("click", closeSheet);
   $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
 
@@ -732,7 +790,7 @@
     if (!state.settings.useGeo) return { error: "denied" };
     if (!navigator.geolocation) return { error: "unavailable" };
     return new Promise(res => navigator.geolocation.getCurrentPosition(
-      p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+      p => { const f = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; noteFix(f); res(f); },
       e => res({ error: e.code === 1 ? "denied" : "unavailable" }),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }));
   }
@@ -777,6 +835,12 @@
     const v = Fair.judge(state, { fix, now, spots: R.spots, hash });
     v.region = R.id;   // 地域限定の衣装を決めるため
     const r = Chara.addShot(state, v);
+    // 撮影後の一言：本物の現在地でスポットの近くにいたら、混み具合のカードを出す（同じスポットは1日1回まで。デモ中は出さない）
+    let svSpot = null;
+    if (on("survey") && !demoOn() && !fix.error && fix.acc <= SURVEY_FIX_ACC) {
+      const near = R.spots.map(s => ({ s, d: distM(fix, s) })).sort((a, b) => a.d - b.d)[0];
+      if (near && near.d <= (near.s.r || 150) && !Survey.waitMin(state, near.s.id) && Survey.cardOnce(state, near.s.id)) svSpot = near.s;
+    }
     // 旅の記録：位置が取れたときだけ地点を足す（写真の枚数は位置がなくても数える）
     if (on("walk")) {
       const ok = !fix.error && fix.acc <= 100;
@@ -798,7 +862,9 @@
         <p class="small">ハッシュタグの例：#穴場さんぽ #${esc(R.name)}さんぽ（地名を入れるかはお好みで）</p>
         <div class="actions"><button class="btn" id="share">共有する</button>
         <a class="btn ghost" download="anaba-sanpo.jpg" href="${url}">画像を保存</a></div>
-      </div>`;
+      </div>
+      ${svSpot ? `<section class="survey survey-card" id="cam-survey"></section>` : ""}`;
+    if (svSpot) { Store.save(); renderSurvey(svSpot, null, $("#cam-survey")); }
     $("#share").addEventListener("click", async () => {
       const file = new File([blob], "anaba-sanpo.jpg", { type: "image/jpeg" });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1063,7 +1129,7 @@
 
       ${on("survey") ? `<h3>混雑アンケート</h3>
       <label class="switch"><input type="checkbox" id="s-survey-send" ${Survey.data(state).send ? "checked" : ""}> 回答を送って、混雑予測づくりに協力する</label>
-      <p class="small">送るのは、地域・スポット・日時・混み具合・天気予報・アプリの予測・アプリの版だけです。現在地や名前は送りません。
+      <p class="small">送るのは、地域・スポット・日時・混み具合・過ごしやすさ（答えたときだけ）・天気予報・アプリの予測・アプリの版だけです。現在地や名前は送りません。
         ${Survey.configured() ? "" : "<br>デモ版のため、送信先が未設定です（送信されません）。"}<br>
         これまでの回答：${Survey.data(state).list.length}件${Survey.data(state).queue.length ? `（送信待ち：${Survey.data(state).queue.length}件）` : ""}</p>
       ${Survey.data(state).list.length ? `<button class="btn ghost small" id="s-survey-clear">回答の記録を消す</button>
@@ -1345,7 +1411,7 @@
   }
 
   // ---------- はじめの案内（初回だけ。設定からもう一度見られる） ----------
-  const APP_VERSION = "0.17.1";
+  const APP_VERSION = "0.18.0";
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -1472,6 +1538,7 @@
   applySettings();
   updateOnline();
   if (!state.flags.guided) await runGuide();
+  if (Survey.closeOpen(state)) Store.save();   // 前に快適度を聞いている途中で閉じた回答は、快適度なしで確定
   Survey.flush(state).then(n => { if (n) Store.save(); });
   R = await Packs.current(state);
   if (!R) return showPackPicker();

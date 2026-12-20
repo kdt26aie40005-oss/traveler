@@ -16,6 +16,7 @@
 #   LLMなどのAIは使わない。学習結果は数字の表なので、スマホでは足し算だけで予測できる。
 import csv
 import json
+import re
 import sys
 from collections import defaultdict
 from datetime import date, datetime
@@ -27,14 +28,18 @@ ITER = 30
 LEVELS = [0.35, 0.65]         # 空いていそう／普通／混んでいそう の境目（js/predict.js と同じ）
 RAIN_WORDS = {"雨", "雪", "rain", "snow", "大雨", "小雨", "みぞれ"}
 
-HOLIDAYS = {  # 祝日（足りなければ足す）
+# 祝日表：この行は自動で作っています。手で直さず、crowd/holidays.csv を直してから
+# python tools/crowd/gen_holidays.py --write を実行してください
+HOLIDAYS = {
     "2025-01-01", "2025-01-13", "2025-02-11", "2025-02-23", "2025-02-24", "2025-03-20", "2025-04-29",
     "2025-05-03", "2025-05-04", "2025-05-05", "2025-05-06", "2025-07-21", "2025-08-11", "2025-09-15",
     "2025-09-23", "2025-10-13", "2025-11-03", "2025-11-23", "2025-11-24",
     "2026-01-01", "2026-01-12", "2026-02-11", "2026-02-23", "2026-03-20", "2026-04-29", "2026-05-03",
     "2026-05-04", "2026-05-05", "2026-05-06", "2026-07-20", "2026-08-11", "2026-09-21", "2026-09-22",
     "2026-09-23", "2026-10-12", "2026-11-03", "2026-11-23",
-    "2027-01-01", "2027-01-11", "2027-02-11", "2027-02-23", "2027-03-21", "2027-03-22",
+    "2027-01-01", "2027-01-11", "2027-02-11", "2027-02-23", "2027-03-21", "2027-03-22", "2027-04-29",
+    "2027-05-03", "2027-05-04", "2027-05-05", "2027-07-19", "2027-08-11", "2027-09-20", "2027-09-23",
+    "2027-10-11", "2027-11-03", "2027-11-23",
 }
 
 
@@ -65,6 +70,7 @@ def num(s):
 
 def parse_dt(s):
     s = s.strip().replace("/", "-").replace("T", " ")
+    s = re.sub(r"(Z|[+-]\d{2}:?\d{2})$", "", s)   # 統一形式の「+09:00」などは外す（日本時間のまま使う）
     for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H"):
         try:
             return datetime.strptime(s, f)
@@ -89,6 +95,17 @@ def load(pack, obs_path, weather_path):
 
     rows, skipped, unknown = [], defaultdict(int), defaultdict(int)
     for i, r in enumerate(read_csv(obs_path), start=2):
+        # アンケートの統一形式（private-data/crowd/survey_responses.csv）も読める：
+        #   spot_key（<パックのid>/<spotId>）・visited_at・crowd の列を、spot・datetime・level として使う
+        if "spot_key" in r:
+            if (r.get("status") or "").strip() == "excluded":
+                skipped["アンケートで外した回答（status=excluded）"] += 1
+                continue
+            pid, _, sid = (r.get("spot_key") or "").strip().partition("/")
+            if pid != pack.get("id"):
+                skipped["ほかの地域パックの回答"] += 1
+                continue
+            r = {**r, "spot": sid, "datetime": r.get("visited_at", ""), "level": r.get("crowd", "")}
         key = (r.get("spot") or r.get("spot_id") or "").strip()
         s = by_id.get(key) or by_name.get(key)
         if not s:
