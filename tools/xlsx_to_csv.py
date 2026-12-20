@@ -23,8 +23,9 @@ def col_index(ref):
     return n - 1
 
 
-def read_xlsx(src, date_cols=("datetime",)):
-    """1枚目のシートを読み、(見出し, 行の一覧) を返す。date_cols の列にあるExcelの日付は「2026-11-03 14:00」の形にする"""
+def read_xlsx(src, date_cols=("datetime",), sec_cols=()):
+    """1枚目のシートを読み、(見出し, 行の一覧) を返す。date_cols の列にあるExcelの日付は「2026-11-03 14:00」の形にする。
+    sec_cols の列は秒まで残す（「2026-11-03 14:00:05」。Googleフォームのタイムスタンプなど）"""
     z = zipfile.ZipFile(src)
     shared = []
     if "xl/sharedStrings.xml" in z.namelist():
@@ -48,9 +49,15 @@ def read_xlsx(src, date_cols=("datetime",)):
     head = rows[0]
     width = len(head)
     dcols = [i for i, h in enumerate(head) if h in date_cols]
+    scols = [i for i, h in enumerate(head) if h in sec_cols]
     out = []
     for r in rows[1:]:
         r = (r + [""] * width)[:width]
+        for sc in scols:
+            if re.fullmatch(r"\d+(\.\d+)?", r[sc] or ""):
+                d = EXCEL_EPOCH + timedelta(days=float(r[sc]))
+                d = (d + timedelta(microseconds=500000)).replace(microsecond=0)
+                r[sc] = d.strftime("%Y-%m-%d %H:%M:%S")
         for dc in dcols:
             if re.fullmatch(r"\d+(\.\d+)?", r[dc] or ""):
                 # Excelの日付は「1899年12月30日からの日数」で入っているので、日時の文字に直す
