@@ -213,8 +213,12 @@
   // 本物の位置の代わりに「近く・遠い・誤差が大きい・ブラウザで拒否・取れない」を選んで、アンケートの画面の動きを確かめる。
   // 距離・誤差の判定は本物と同じ処理を通る（制限を外すのではなく、試す位置を選ぶ）。
   // 試験の回答は state.survey.test にだけ入れ、本物の記録・送信待ち・60分の間隔・撮影後のカードには一切使わない
+  // 使えるのは「RELEASE が false」かつ「パソコンの中で開いている（localhost など）」ときだけ。
+  // 公開サイト（github.io）は RELEASE が false のままでも、ここで止まる
   let testGeo = "";
-  const testOn = () => !RELEASE && !!testGeo;
+  const DEV_HOST = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const testAllowed = () => !RELEASE && DEV_HOST;
+  const testOn = () => testAllowed() && !!testGeo;   // 使う直前にも毎回、条件を確かめる
   const TEST_GEO = { near: "スポットの近く（約30m）", far: "スポットから遠い（約1.1km）", inaccurate: "誤差が大きい（約250m）", browser: "ブラウザで拒否されている", unavailable: "位置が取れない" };
   function testFix(s) {
     if (testGeo === "near") return { lat: s.lat + 0.0003, lng: s.lng, acc: 15 };
@@ -1264,8 +1268,8 @@
       ${Survey.data(state).list.length ? `<button class="btn ghost small" id="s-survey-clear">回答の記録を消す</button>
       <p class="small" id="s-survey-note" hidden>スマホの中の回答の記録と送信待ちが消えます（送信済みの回答は消えません）。消す場合は、もう一度押してください。</p>` : ""}` : ""}
 
-      ${!RELEASE && on("survey") ? `<h3>開発用：アンケートの試験モード</h3>
-      <p class="small">開発版だけの機能です（公開版にはありません）。本物の現在地の代わりに試験用の位置を選んで、アンケートの画面の動きを確かめられます。
+      ${testAllowed() && on("survey") ? `<h3>開発用：アンケートの試験モード</h3>
+      <p class="small">開発版を、パソコンの中（localhost）で開いたときだけの機能です（公開サイトには出ません）。本物の現在地の代わりに試験用の位置を選んで、アンケートの画面の動きを確かめられます。
         距離（${NEAR_M}m）と誤差（${ACC_LIMIT}m）の判定は本物と同じです。試験の回答は試験用の記録にだけ保存し、<b>送信せず、本物の回答の記録・送信待ち・60分の間隔にも入りません</b>。読み込み直すとOFFに戻ります。</p>
       <label>試験用の位置 <select id="s-test-geo">
         <option value="">OFF（本物の現在地を使う）</option>
@@ -1325,7 +1329,10 @@
       renderGeoStatus();
     });
     renderGeoStatus();
-    $("#s-test-geo")?.addEventListener("change", e => { testGeo = e.target.value; renderSettings(); });
+    $("#s-test-geo")?.addEventListener("change", e => {
+      testGeo = testAllowed() && e.target.value in TEST_GEO ? e.target.value : "";   // ONにするときも条件を確かめる
+      renderSettings();
+    });
     $("#s-test-clear")?.addEventListener("click", () => { Survey.clearTest(state); Store.save(); toast("試験の回答を消しました"); renderSettings(); });
     $("#s-survey-send")?.addEventListener("change", async e => {
       Survey.data(state).send = e.target.checked;

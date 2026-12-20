@@ -39,6 +39,41 @@ python -m http.server 8000
 ```
 ブラウザで http://localhost:8000 を開きます。
 
+## テスト
+
+### Python のテスト（混雑データの道具）
+```
+python -m unittest discover -s tests/crowd
+```
+
+### ブラウザのテスト（画面の動き）
+Chrome を自動で動かして、画面の動きを確かめます。**Python のテストとは別に動かします**（上の `unittest` では動きません）。
+
+| ファイル | 確かめること |
+|---|---|
+| `tests/browser/browser_test.py` | 混雑アンケート（段階2）と、地図・ガチャ・撮影・地域パックの切り替え・電波なしの起動などの既存機能 |
+| `tests/browser/geo_test.py` | 位置情報の説明と、断った・取れなかったときの案内（ブラウザで拒否・時間切れ・誤差100m・距離150m など）、チェックイン、試験モード（送らない・混ざらない・公開サイトでは使えない） |
+
+必要なもの：
+- Python 3（上と同じ）
+- Google Chrome（パソコンに入っているもの）。ChromeDriver は Selenium が Chrome に合わせて自動で用意します（初回はインターネットが必要です）
+- Selenium（4.x。確かめた版は 4.55.0）：`python -m pip install selenium`
+  - パソコン全体に入れたくないときは、別のフォルダに入れて、そのフォルダを環境変数 `TRAVELER_PYLIB` で指定します
+    ```
+    python -m pip install --target C:\work\pylib selenium
+    $env:TRAVELER_PYLIB = "C:\work\pylib"     # PowerShell の場合
+    ```
+
+動かし方（リポジトリのフォルダで）：
+```
+python tests/browser/browser_test.py
+python tests/browser/geo_test.py
+```
+- Chrome は画面に出さずに動きます（数分かかります）。最後に「結果：○件 OK／○件 NG」と出ます。NG が0件なら成功です
+- サーバーは自動で立ち上がります（`python -m http.server` は不要です）。回答の送信先は、テストの中だけの偽の送信先に差し替えます。Googleフォームや天気予報には接続しません
+- 日本語が文字化けするときは、先に `$env:PYTHONIOENCODING = "utf-8"` を実行してください
+- スマホの実機での動きは、このテストでは確かめられません
+
 ## 公開する方法（GitHub Pages）
 リポジトリの Settings → Pages → Branch を `main` / `(root)` にして保存します。
 数分後に `https://kdt26aie40005-oss.github.io/traveler/` で開けます。
