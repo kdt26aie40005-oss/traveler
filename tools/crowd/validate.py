@@ -468,6 +468,11 @@ RATING_AXIS = {"unrated", "provisional", "confirmed"}
 DUP_NEAR_M = 100   # パックをまたいで、同じ名前のスポットがこの距離より近ければ注意（同じ場所を2つのパックに入れている可能性）
 
 
+def _one_of(v, allowed):
+    """文字列で、allowed のどれかか（配列・辞書が入っていても止まらない）"""
+    return isinstance(v, str) and v in allowed
+
+
 def check_pack_judge(packs, rep):
     """段階4：地域パックの judgeMode・judge の形（集計 aggregate.py が書く。今のアプリは読まない）"""
     for pid, p in packs.packs.items():
@@ -485,15 +490,18 @@ def check_pack_judge(packs, rep):
             if not isinstance(j, dict):
                 rep.err(f, 0, f"{where} の形が違います")
                 continue
-            if j.get("status") not in JUDGE_STATUS_4A:
+            # どの欄も、文字列か確かめてから照合する（配列・辞書だと集合との照合や日付の確かめで TypeError になり、
+            # 点検全体が止まるため）。誤りの文と件数は、文字列以外でも今までと同じ
+            if not _one_of(j.get("status"), JUDGE_STATUS_4A):
                 rep.err(f, 0, f"{where}：status「{j.get('status')}」は段階4では使えません（evaluating だけ）")
             axes = j.get("axes")
-            if not isinstance(axes, dict) or axes.get("crowd") not in CROWD_AXIS \
-                    or axes.get("fame") not in RATING_AXIS or axes.get("appeal") not in RATING_AXIS:
+            if not isinstance(axes, dict) or not _one_of(axes.get("crowd"), CROWD_AXIS) \
+                    or not _one_of(axes.get("fame"), RATING_AXIS) or not _one_of(axes.get("appeal"), RATING_AXIS):
                 rep.err(f, 0, f"{where}：axes の形・値が違います")
             if not isinstance(j.get("missing"), list) or not all(isinstance(m, str) for m in j["missing"]):
                 rep.err(f, 0, f"{where}：missing は文の一覧にしてください")
-            if not C.parse_date(j.get("since") or ""):
+            since = j.get("since")
+            if not (isinstance(since, str) and C.parse_date(since)):
                 rep.err(f, 0, f"{where}：since は YYYY-MM-DD にしてください")
 
 
