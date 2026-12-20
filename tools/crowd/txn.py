@@ -72,6 +72,7 @@ class Held:
         self.kind = kind
         self.bname = None
         self.bdir = None
+        self.keep_lock = False   # 元に戻す途中で失敗したとき（aggregate.py --write-packs）：印を残して、復旧で続ける
 
     def __enter__(self):
         self.bname = _backup_name(self.store, self.kind)
@@ -83,8 +84,8 @@ class Held:
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if exc_type is not None and not _ROLLBACK:
-            return False   # テストで「強制終了」を作るとき：印と作業の記録を残したまま止める
+        if exc_type is not None and (self.keep_lock or not _ROLLBACK):
+            return False   # 元に戻せなかったとき・テストで「強制終了」を作るとき：印と作業の記録を残したまま止める
         lock = C.lock_path(self.store)
         if os.path.exists(lock):
             os.remove(lock)
@@ -245,7 +246,16 @@ def recover(store=C.STORE_DIR):
             p = path_of(store, name) + ".new"
             if os.path.exists(p):
                 os.remove(p)
+        if "-packs" in bname:
+            raise C.StoreError("地域パックの書き込み（aggregate.py --write-packs）の準備中に止まっています。何もしていません。"
+                               "python tools/crowd/aggregate.py --recover-packs --packs-dir <パックのフォルダ> "
+                               "--store <保存先> で片付けてください")
         os.remove(lock)
+        if "-aggregate" in bname:
+            # 集計（aggregate.py。地域パックは書かない）は保存先のデータを書き換えない。build/ だけを作り直す途中だった
+            return ("集計（aggregate.py）の途中で止まっていました。保存先のデータは変わっていません。"
+                    "build/ の集計結果は、古い物と新しい物が混ざっている可能性があるので、"
+                    "python tools/crowd/aggregate.py をもう一度実行して作り直してください")
         if "-fetch" in bname:
             # 取得の記録1行だけを書く処理（写しを作らない）も、ここに来る。1つのファイルの置き換えは途中の形を残さない
             return ("置き換えの前（または取得の記録1行だけを足す途中）に止まっていました。"
@@ -256,6 +266,11 @@ def recover(store=C.STORE_DIR):
             manifest = json.load(fh)
     except (ValueError, UnicodeDecodeError):
         raise C.StoreError("作業の記録（manifest.json）が読めません。何もしていません。手で確かめてください")
+    if isinstance(manifest, dict) and manifest.get("kind") == "packs":
+        # 地域パック（保存先の外）の書き込み（aggregate.py --write-packs）の途中：ここでは戻さない
+        raise C.StoreError("地域パックの書き込み（aggregate.py --write-packs）の途中で止まっています。何もしていません。"
+                           "python tools/crowd/aggregate.py --recover-packs --packs-dir <パックのフォルダ> "
+                           "--store <保存先> で戻してください")
     _check_manifest(manifest)
     if manifest["state"] == "完了":
         os.remove(lock)

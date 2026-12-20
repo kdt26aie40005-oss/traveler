@@ -17,6 +17,7 @@
 #     （discovery_source_details.csv には、写真1枚ごとにライセンスと公開日だけを書く）
 #   - contributor_count（投稿者の人数）と photo_count は「その取得の中での数」。別の取得の数と足し合わせると、
 #     同じ人・同じ写真を2回数えることがある
+#   - 取得単位の数（PER_FETCH_METRICS）は、集計済みの値の行（record=obs）からは受け付けない（skipped.csv に理由）
 import os
 import sys
 from collections import OrderedDict
@@ -83,6 +84,12 @@ def build(fetch_id, src, recs, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_d
         metric = rec["metric"]
         if metric not in C.METRICS.get(dom, {}):
             skip(rec, f"metric「{metric}」は {dom} の指標にありません")
+            continue
+        if metric in PER_FETCH_METRICS:
+            # 取得単位の数は、写真1枚ずつの行（record=photo）から重複を除いて数える物だけ。
+            # 集計済みの数を受け付けると、同じ取得の写真の組と足したときに同じ写真を2回数えることがある
+            skip(rec, f"{metric} は取得単位の数です。写真1枚ずつの行（record=photo）からだけ数えます"
+                      "（集計済みの数 record=obs は受け付けません）")
             continue
         note = []
         if metric in C.TEXT_ANALYSIS_METRICS:

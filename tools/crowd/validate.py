@@ -459,6 +459,53 @@ def check_obs(obs_dir, packs, sources, region_ids, rep):
                 rep.err(name, line, f"region_id「{k}」が regions.csv にありません")
 
 
+JUDGE_STATUS_4A = {"evaluating"}   # 段階4a で書いてよい judge.status（外部情報だけでは認定しない。certified などは段階5以降）
+CROWD_AXIS = {"nodata", "reference", "provisional", "qualified"}
+RATING_AXIS = {"unrated", "provisional", "confirmed"}
+DUP_NEAR_M = 100   # パックをまたいで、同じ名前のスポットがこの距離より近ければ注意（同じ場所を2つのパックに入れている可能性）
+
+
+def check_pack_judge(packs, rep):
+    """段階4：地域パックの judgeMode・judge の形（集計 aggregate.py が書く。今のアプリは読まない）"""
+    for pid, p in packs.packs.items():
+        f = "data/packs/" + p["file"]
+        mode = p["judgeMode"]
+        if mode is not None and mode != "legacy":
+            rep.err(f, 0, f"judgeMode が「{mode}」です。段階4では legacy だけ（new への切り替えは段階5で別の承認を得てから）")
+        for sid, s in p["spots"].items():
+            if "judge" not in s:
+                continue
+            j = s["judge"]
+            where = f"スポット {sid} の judge"
+            if mode is None:
+                rep.err(f, 0, f"{where} がありますが、パックに judgeMode がありません")
+            if not isinstance(j, dict):
+                rep.err(f, 0, f"{where} の形が違います")
+                continue
+            if j.get("status") not in JUDGE_STATUS_4A:
+                rep.err(f, 0, f"{where}：status「{j.get('status')}」は段階4では使えません（evaluating だけ）")
+            axes = j.get("axes")
+            if not isinstance(axes, dict) or axes.get("crowd") not in CROWD_AXIS \
+                    or axes.get("fame") not in RATING_AXIS or axes.get("appeal") not in RATING_AXIS:
+                rep.err(f, 0, f"{where}：axes の形・値が違います")
+            if not isinstance(j.get("missing"), list) or not all(isinstance(m, str) for m in j["missing"]):
+                rep.err(f, 0, f"{where}：missing は文の一覧にしてください")
+            if not C.parse_date(j.get("since") or ""):
+                rep.err(f, 0, f"{where}：since は YYYY-MM-DD にしてください")
+
+
+def check_cross_pack_duplicates(packs, rep):
+    """パックをまたいで、同じ名前のスポットが近くにあれば注意（データは変えない。どちらも別のスポットとして扱われる）"""
+    items = [(pid, sid, s) for pid, p in packs.packs.items() for sid, s in p["spots"].items()
+             if isinstance(s.get("lat"), (int, float)) and isinstance(s.get("lng"), (int, float))]
+    for i, (pa, sa, a) in enumerate(items):
+        for pb, sb, b in items[i + 1:]:
+            if pa != pb and a.get("name") and a.get("name") == b.get("name") \
+                    and C.distance_m(a["lat"], a["lng"], b["lat"], b["lng"]) < DUP_NEAR_M:
+                rep.warn("data/packs", 0, f"{pa}/{sa} と {pb}/{sb} は同じ名前（{a['name']}）で {DUP_NEAR_M}m より近くにあります。"
+                         "同じ場所を2つのパックに入れていないか確かめてください（集計では別のスポットとして数えます）")
+
+
 def validate(crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, obs_dir=None, today=None):
     rep = Report()
     packs = C.Packs(packs_dir)
@@ -475,13 +522,15 @@ def validate(crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, obs_dir=None, today=N
     check_scales(rows["scales.csv"], rep)
     check_holidays(rows["holidays.csv"], rep, today or date.today())
     check_ratings(rows["ratings.csv"], packs, rep)
+    check_pack_judge(packs, rep)
+    check_cross_pack_duplicates(packs, rep)
     if rows["params.csv"] or os.path.exists(os.path.join(crowd_dir, "params.csv")):
         check_params(rows["params.csv"], rep)
     # 管理者の観察は、指定した保存先（--obs-dir）か、本番の crowd/ を確かめるときは決まった保存先を読む
     store = obs_dir or (C.STORE_DIR if real else None)
     if store and os.path.exists(C.lock_path(store)):
-        rep.err(C.LOCK_NAME, 0, "承認の処理（review.py --apply）が途中で止まっている可能性があります。"
-                "取り込んだデータは確かめません。先に review.py --recover を実行してください")
+        rep.err(C.LOCK_NAME, 0, "承認・取得・集計の処理が動いているか、途中で止まっている可能性があります。"
+                "取り込んだデータは確かめません。動いていなければ、先に review.py --recover を実行してください")
         store = obs_dir = None
     if store:
         check_admin_observations(store, packs, rep)

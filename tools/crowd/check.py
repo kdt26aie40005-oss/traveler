@@ -10,7 +10,6 @@
 #   no_fetch_log      取得の記録（fetch_log.csv の result=ok）がない取得の行。取得は1つの処理になったので、
 #                     手で CSV を書き換えたときなどにだけ起きる。承認・結び直しはできない（review.py が止める）
 #   per_fetch         写真の枚数・投稿者の人数など、その取得の中だけで数えた値（別の取得と足し合わせない）
-# 写真の id は保存しないので（2026-12-20 の方針）、取得をまたいだ写真の重複は確かめられない。
 #   old_reject        期間の終わりが stale_reject_years より前（却下の候補）
 #   old               期間の終わりが stale_flag_years より前（重みを下げる候補）
 #   big_change        前の期間から change_flag_ratio を超えて変わった
@@ -18,6 +17,7 @@
 #   unmatched         スポットに結べていない
 #   reference_only    参考用の指標（混雑の判定・外部穴場スコアには使わない）
 #   hold              値・単位・利用条件が読めないので保留になっている
+# 写真の id は保存しないので（2026-12-20 の方針）、取得をまたいだ写真の重複は確かめられない。
 # 承認の途中の印（.apply.lock）があれば何もしない（読み書きしない）。
 import argparse
 import os
@@ -114,7 +114,8 @@ def run(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR):
             if r["status"] == "hold":
                 flag("hold", r.get("note", ""))
             if r["fetch_id"] not in logged:
-                flag("no_fetch_log", f"取得 {r['fetch_id']} の記録がありません（途中で止まった取得の可能性）")
+                flag("no_fetch_log", f"取得 {r['fetch_id']} の記録（result=ok）がありません（手で書き足した行の可能性。"
+                                     "承認・結び直しはできません）")
             if name == "discovery_obs.csv" and r["metric"] in ("photo_count", "contributor_count", "photo_recent_count"):
                 flag("per_fetch", "その取得の中だけで数えた値です（別の取得と足し合わせない）")
     C.write_generated(C.staging_file(store, "check_flags.csv"), C.STAGING_EXTRA["check_flags.csv"], flags)

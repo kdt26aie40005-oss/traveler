@@ -6,6 +6,9 @@
 #
 # - 手で作ったスポット（"src" がないもの）はそのまま残し、位置だけOSMの正確な値に直す（"checked" 付きは位置も直さない）
 # - OSMから足したスポット（"src": "osm"）は、実行するたびに作り直す
+#   ただし、集計が書いた欄（judge・crowd・comfort。tools/crowd/aggregate.py）は、同じ id のスポットに前のパックから引き継ぐ。
+#   OSM から消えたスポットにそれらの欄があったときは、画面に一覧を出す（集計の元データは private-data に残っている）
+#   パック全体の欄（model・judgeMode・crowdMeta など）は、今までどおりそのまま残る
 # - データの出典：© OpenStreetMap contributors（ODbL）。パックの sources に書き込む
 import json
 import math
@@ -35,6 +38,7 @@ SKIP_NAMES = {"富士山", "防火水そう",  # 見える物の名前が付い�
 RENAME = {"神戸らんぷミュージフム": "神戸らんぷミュージアム",  # OSMの名前の誤字（OSM本体の修正も検討）
           "白毫寺 (Byakugō-ji)": "白毫寺"}
 SAME_PLACE_M = 300    # 手作りのスポットの名前で始まる物（「○○神社宝物殿」など）は、この距離までは同じ場所の一部とみなす
+CARRY_KEYS = ("judge", "crowd", "comfort")   # 取り込み直しても消さない欄（集計 aggregate.py が書く。段階4）
 
 # 種類ごとの営業時間の目安（OSMに書かれていないとき。画面では「未確認」と出す）
 HOURS_GUESS = {"temple": [9, 16], "shrine": [9, 17], "museum": [10, 16], "nature": [7, 17], "history": [9, 17]}
@@ -115,11 +119,21 @@ def norm(name):
     return re.sub(r"[\s（）()　]", "", name)
 
 
-def main():
-    path = sys.argv[1]
-    cache = sys.argv[sys.argv.index("--cache") + 1] if "--cache" in sys.argv else None
+def carry(spot, old):
+    """前のパックの同じ id のスポットから、集計の欄を写す"""
+    if old:
+        for k in CARRY_KEYS:
+            if k in old:
+                spot[k] = old[k]
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    path = argv[0]
+    cache = argv[argv.index("--cache") + 1] if "--cache" in argv else None
     with open(path, encoding="utf-8") as f:
         pack = json.load(f)
+    before = {s["id"]: s for s in pack["spots"] if s.get("src") == "osm"}
 
     curated = [s for s in pack["spots"] if s.get("src") != "osm"]
     lats = [s["lat"] for s in curated]
@@ -195,6 +209,7 @@ def main():
         }
         if not h:
             spot["hoursGuess"] = True
+        carry(spot, before.get(spot["id"]))
         chosen.append(spot)
         taken.append((name, ll))
 
@@ -211,6 +226,12 @@ def main():
         by[s["type"]] = by.get(s["type"], 0) + 1
     print(f"手作りのスポット {len(curated)}件（位置を直した {fixed}件）＋ OSMから {len(chosen)}件 = {len(pack['spots'])}件")
     print("OSMからの内訳：", by)
+    kept = {s["id"] for s in chosen}
+    lost = [s for sid, s in before.items() if sid not in kept and any(k in s for k in CARRY_KEYS)]
+    for s in lost:
+        print(f"  ⚠ OSM から消えたスポット：{s['id']}（{s['name']}）。集計の欄（{'・'.join(k for k in CARRY_KEYS if k in s)}）は"
+              "パックから外れました。元のデータは private-data に残っています")
+    return {"chosen": [s["id"] for s in chosen], "lost": [s["id"] for s in lost]}
 
 
 if __name__ == "__main__":
