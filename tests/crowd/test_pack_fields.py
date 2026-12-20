@@ -632,6 +632,47 @@ class TestValidateJudge(Base):
                 self.write()
                 self.assertTrue(self.edit(fn), name)
 
+    def test_wrong_types_are_reported_without_crashing(self):
+        # judge の各欄に文字列以外（配列・辞書など）が入っていても、点検は止まらず、その欄の誤りがちょうど1件出る
+        self.write()
+        good = self.load("town.json")
+        gone = object()   # 欄そのものがない
+        values = {"配列": ["evaluating"], "空の配列": [], "辞書": {"a": 1}, "数値": 3, "小数": 1.5,
+                  "真偽値": True, "null": None, "欠損": gone}
+        fields = {("status",): "status", ("axes", "crowd"): "axes", ("axes", "fame"): "axes",
+                  ("axes", "appeal"): "axes", ("since",): "since"}
+        for path, word in fields.items():
+            for name, v in values.items():
+                with self.subTest(field=".".join(path), value=name):
+                    p = json.loads(json.dumps(good))
+                    target = p["spots"][0]["judge"]
+                    for k in path[:-1]:
+                        target = target[k]
+                    if v is gone:
+                        target.pop(path[-1])
+                    else:
+                        target[path[-1]] = v
+                    with open(os.path.join(self.packs, "town.json"), "w", encoding="utf-8") as f:
+                        json.dump(p, f, ensure_ascii=False)
+                    errs = [m for _, _, m in V.validate(crowd_dir=self.ws.crowd, packs_dir=self.packs).errors]
+                    judge_errs = [m for m in errs if "の judge" in m]
+                    self.assertEqual(len(judge_errs), 1, errs)
+                    self.assertIn(word, judge_errs[0])
+        # スポットに crowd 欄があり、judge.axes.crowd が配列のときも止まらない（crowd の点検まで進む）
+        p = json.loads(json.dumps(good))
+        s = p["spots"][0]
+        self.assertIn("crowd", s)   # 集計が書いた crowd 欄がある
+        s["judge"]["axes"]["crowd"] = ["nodata"]
+        with open(os.path.join(self.packs, "town.json"), "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        errs = [m for _, _, m in V.validate(crowd_dir=self.ws.crowd, packs_dir=self.packs).errors]
+        self.assertTrue(any("の judge：axes" in m for m in errs), errs)
+        self.assertTrue(any("state と judge.axes.crowd が合いません" in m for m in errs), errs)
+        # 集計が書いたそのままのパックは誤り0
+        with open(os.path.join(self.packs, "town.json"), "w", encoding="utf-8") as f:
+            json.dump(good, f, ensure_ascii=False)
+        self.assertEqual(V.validate(crowd_dir=self.ws.crowd, packs_dir=self.packs).errors, [])
+
     def test_cross_pack_duplicate_is_warning(self):
         p = self.load("park.json")
         p["spots"].append({"id": "dup", "name": "大きなお寺", "type": "temple", "famous": False,
