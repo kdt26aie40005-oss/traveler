@@ -367,6 +367,15 @@ RATING_STATUS = {"unrated", "provisional", "confirmed"}
 
 # crowd/params.csv に入れる取り込み用の値（どれも設計書の仮の値）
 PARAM_NAMES = {"match_radius_m", "stale_reject_years", "stale_flag_years", "change_flag_ratio", "review_min_text"}
+# 段階4b：混雑の評価（crowd_eval.py）に使う値。どれも設計書第4版⑤の仮の初期値（params.csv に「仮・未定」と書いてある）
+EVAL_PARAM_NAMES = {
+    "eval_n0", "eval_sigma", "eval_sigma_min_days", "eval_half_life_days", "eval_max_age_days",
+    "eval_ext_k", "eval_ext_cap_source", "eval_ext_cap_total", "eval_ext_full_years", "eval_ext_max_years",
+    "eval_ext_min_factor", "eval_conflict_diff", "eval_l4_diff", "eval_pass_points", "eval_l2_days",
+    "eval_l2_newest_days", "eval_l3_days", "eval_l3_responses", "eval_l3_rho", "eval_l3_span_days",
+    "eval_l3_newest_days", "eval_l3_max_day_share", "eval_l4_days", "eval_l4_seasons", "eval_comfort_alpha",
+    "eval_season_min_days",
+}
 
 
 class StoreError(Exception):
@@ -529,6 +538,15 @@ def load_params(crowd_dir=CROWD_DIR):
     if missing:
         raise StoreError("crowd/params.csv に値がありません：" + "、".join(sorted(missing)))
     return {k: v for k, (v, _) in best.items()}
+
+
+def load_eval_params(crowd_dir=CROWD_DIR):
+    """load_params に加えて、混雑の評価に要る値（EVAL_PARAM_NAMES）がそろっているかを確かめる（段階4b）"""
+    p = load_params(crowd_dir)
+    missing = EVAL_PARAM_NAMES - set(p)
+    if missing:
+        raise StoreError("crowd/params.csv に混雑の評価の値がありません：" + "、".join(sorted(missing)))
+    return p
 
 
 def fetch_problem(src, store):

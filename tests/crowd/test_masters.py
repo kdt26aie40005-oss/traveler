@@ -23,10 +23,34 @@ class TestParams(unittest.TestCase):
 
     def test_real_params_values(self):
         p = C.load_params(REAL_CROWD)
-        self.assertEqual(p, {"match_radius_m": 300, "stale_reject_years": 5, "stale_flag_years": 2,
-                             "change_flag_ratio": 0.5, "review_min_text": 20})
+        self.assertEqual({k: p[k] for k in C.PARAM_NAMES},
+                         {"match_radius_m": 300, "stale_reject_years": 5, "stale_flag_years": 2,
+                          "change_flag_ratio": 0.5, "review_min_text": 20})
+        # 段階4b：混雑の評価の値（設計書第4版⑤の仮の初期値。どれも「仮・未定」）
+        self.assertEqual({k: p[k] for k in C.EVAL_PARAM_NAMES}, {
+            "eval_n0": 2, "eval_sigma": 0.25, "eval_sigma_min_days": 5, "eval_half_life_days": 365,
+            "eval_max_age_days": 1095, "eval_ext_k": 6, "eval_ext_cap_source": 4, "eval_ext_cap_total": 6,
+            "eval_ext_full_years": 2, "eval_ext_max_years": 5, "eval_ext_min_factor": 0.3, "eval_conflict_diff": 0.3,
+            "eval_l4_diff": 0.15, "eval_pass_points": 21, "eval_l2_days": 3, "eval_l2_newest_days": 730,
+            "eval_l3_days": 5, "eval_l3_responses": 10, "eval_l3_rho": 0.5, "eval_l3_span_days": 28,
+            "eval_l3_newest_days": 365, "eval_l3_max_day_share": 0.5, "eval_l4_days": 15, "eval_l4_seasons": 2,
+            "eval_comfort_alpha": 0.6, "eval_season_min_days": 3})
+        self.assertEqual(set(p), C.PARAM_NAMES | C.EVAL_PARAM_NAMES)
+        self.assertEqual(C.load_eval_params(REAL_CROWD), p)
         _, rows = C.read_csv(os.path.join(REAL_CROWD, "params.csv"))
         self.assertTrue(all(r["decided_by"] == "(未定)" for r in rows))
+        self.assertTrue(all(r["reason"].startswith("仮・未定") for r in rows if r["name"] in C.EVAL_PARAM_NAMES))
+
+    def test_missing_eval_param_is_error(self):
+        _, rows = C.read_csv(os.path.join(self.ws.crowd, "params.csv"))
+        self.ws.write("crowd/params.csv", "name,value,version,decided_by,decided_at,reason",
+                      *[f"{r['name']},{r['value']},1,,," for r in rows if r["name"] != "eval_sigma"])
+        C.load_params(self.ws.crowd)   # 取り込みの値はそろっているので、取り込みは止まらない
+        with self.assertRaises(C.StoreError) as cm:
+            C.load_eval_params(self.ws.crowd)
+        self.assertIn("eval_sigma", str(cm.exception))
+        rep = validate.validate(self.ws.crowd, self.ws.packs)
+        self.assertTrue(any("eval_sigma" in m for m in errors(rep, "params.csv")))
 
     def test_newest_version_wins(self):
         self.ws.append("crowd/params.csv", "match_radius_m,200,2,開発者,2027-01-01,テスト")

@@ -1,10 +1,11 @@
-# 9 集計（段階4a。設計書第4版④の9・⑤・⑥。2026-12-21 決定の範囲）
+# 9 集計（段階4a・4b。設計書第4版④の9・⑤・⑥。2026-12-21 決定の範囲）
 #
 # 使い方（作業フォルダで）：
 #   python tools/crowd/aggregate.py [--store <保存先>]
-#       … 承認済みの外部情報を集計し、開発用の集計結果を <保存先>/build/ に作り直す（地域パックは書かない）
+#       … 承認済みの外部情報とアンケートの回答を集計し、開発用の集計結果を <保存先>/build/ に作り直す（地域パックは書かない）
 #   python tools/crowd/aggregate.py --store <保存先> --packs-dir <模擬パックのフォルダ> --write-packs
-#       … 上に加えて、地域パックに judgeMode・crowdMeta・judge を書く（段階4aでは模擬パックだけ。本物の data/packs/ は断る）
+#       … 上に加えて、地域パックに judgeMode・crowdMeta・judge・crowd・comfort を書く
+#         （段階4bでも模擬パックだけ。本物の data/packs/ は断る）
 #   python tools/crowd/aggregate.py --recover-packs --packs-dir <パックのフォルダ> [--store <保存先>]
 #       … --write-packs が途中で止まったときに、地域パックを写しから元に戻す。
 #         確かめられないとき（写し・初めの記録がない、フォルダが違う、中身が合わない）は、何もせず印を残して止まる
@@ -28,8 +29,17 @@
 #   - 取得単位の数（写真の枚数・投稿者の人数など）は、別々の取得の値を足さない。一番新しい取得の値だけを使う
 #   - 写真・口コミ・公式の数は、情報の量として載せるだけ。混雑の評価・judge・地域パックには入れない
 #     （外部穴場スコアは作らない。段階6）
-#   - 混雑の評価値（c・点数）は計算しない（アンケートと合わせる計算は段階4b）
 #   - 個人情報・保存しない列は読まない・書かない（discovery_source_details.csv は読まない。行の note も写さない）
+#
+# 段階4b：混雑の評価（計算は crowd_eval.py。設計書⑤）
+#   - アンケート：<保存先>/survey_responses.csv（tools/survey_to_csv.py --unified が作る）の status=valid の行。
+#     <保存先>/survey_flags.csv に印がある回答は、管理者が確かめる仕組みがないので全部外す（外した数は残す）
+#   - 外部情報：上の決まりを通った混雑の行のうち、公式の混雑度（level5）だけを計算に使う。
+#     人数は目安表（crowd/scales.csv）が空なので換算しない。待ち時間は重みが決まっていないので使わない
+#   - 地域の数字（region_obs.csv）は、スポットの評価に一切使わない。地域ごとには状態の数だけを数える
+#   - 作る物：build/spot_summary.json の evaluation・slots、build/slot_ratings.json、
+#     build/crowd_eval_spots.csv・crowd_eval_slots.csv・crowd_eval_answers_excluded.csv
+#   - 開発用の確認：python tools/crowd/eval_report.py（build/ の結果を条件で絞って見る。読むだけ）
 import argparse
 import json
 import os
@@ -39,16 +49,23 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import check as K  # noqa: E402
+import crowd_eval as EV  # noqa: E402
 import txn as T  # noqa: E402
 
-VERSION = "agg-4a-1"
+VERSION = "agg-4b-1"
+METHOD = "crowd-v1"   # 混雑の評価の計算の版（設計書⑥の crowdMeta）
 DOMAINS = ("photo", "review", "official")   # 外部の発見情報（情報の量だけ）
 JUDGE_STATUS = {"evaluating", "certified", "recheck", "general"}   # 設計書⑤の2
 CROWD_AXIS = {"nodata", "reference", "provisional", "qualified"}   # 混雑の4つの状態（データなし／参考情報あり／暫定評価／評価条件を満たす）
 RATING_AXIS = {"unrated", "provisional", "confirmed"}
-JUDGE_MODES = {"legacy"}       # 段階4a で書くのは legacy だけ（new への切り替えは段階5）
+JUDGE_MODES = {"legacy"}       # 段階4で書くのは legacy だけ（new への切り替えは段階5）
 PACK_KEYS = ("judgeMode", "crowdMeta")   # aggregate.py がパック全体に書く欄（これだけ）
-SPOT_KEYS = ("judge",)                    # aggregate.py がスポットに書く欄（これだけ。crowd・comfort は段階4b）
+SPOT_KEYS = ("judge", "crowd", "comfort")   # aggregate.py がスポットに書く欄（これだけ。crowd・comfort は段階4b）
+# アンケートの統一形式（survey_responses.csv）で使う列。ほかの列（天気・版など）は読まない
+SURVEY_FILE = "survey_responses.csv"
+SURVEY_FLAGS = "survey_flags.csv"
+SURVEY_NEED = ["response_id", "spot_key", "visited_at", "day_type", "time_band", "season", "is_event", "crowd",
+               "comfort", "status"]
 # 足すと意味が通る取得単位の数（取り込みで、写真1枚ずつの行の重複を取得の中で除いてから組に分けている。
 # 取得単位の数は record=obs からは受け付けない（normalize.py）ので、同じ取得の行どうしは足してよい）
 SUM_IN_FETCH = {"photo_count", "photo_recent_count", "geo_match_count"}
@@ -60,6 +77,10 @@ SPOT_CSV = ["spot_key", "name", "famous", "status", "crowd_sources", "photo_sour
 REGION_CSV = ["region_id", "name", "level", "parent_id", "status", "region_data", "spots", "spots_with_info",
               "spots_nodata", "spots_with_children", "with_info_with_children", "newest"]
 EXCLUDED_CSV = ["obs_id", "file", "source_id", "reason"]
+EVAL_CSV = ["spot_key", "name", "famous", "state", "label", "result", "level", "c", "score", "score_measured", "basis",
+            "answers", "days", "rho", "newest_answer", "external_used", "conflict_diff", "flags", "missing"]
+SLOT_CSV = ["spot_key", "name", "day", "band", "season", "score", "conf", "days", "c", "comfort", "note"]
+ANSWER_EXCLUDED_CSV = ["response_id", "spot_key", "reason"]
 
 
 class AggregateError(C.StoreError):
@@ -114,7 +135,7 @@ class Inputs:
         self.store = store
         self.packs = C.Packs(packs_dir)
         self.sources = C.load_sources(crowd_dir)
-        self.params = C.load_params(crowd_dir)
+        self.params = C.load_eval_params(crowd_dir)
         self.today = C.now().date()
         _, regions = C.read_csv(os.path.join(crowd_dir, "regions.csv"))
         self.regions = [{k: v for k, v in r.items() if not k.startswith("_")} for r in regions]
@@ -133,6 +154,29 @@ class Inputs:
         self.not_approved = {}
         self.orphans = {}          # 今のパックにない spotKey → 行の数
         self.orphan_regions = {}   # regions.csv にない地域 → 行の数
+        self.survey_rows, self.survey_flags, self.survey_file = self._load_survey(store)
+
+    @staticmethod
+    def _load_survey(store):
+        """アンケートの統一形式と、不自然な回答の印。ファイルがなければ回答0件（止めない）。
+        列が足りなければ止める（読み違えた回答で評価しないため）"""
+        path = os.path.join(store, SURVEY_FILE)
+        if not os.path.exists(path):
+            return [], {}, False
+        header, rows = C.read_csv(path)
+        lack = [c for c in SURVEY_NEED if c not in header]
+        if lack:
+            raise AggregateError(f"{SURVEY_FILE} に要る列がありません：{'、'.join(lack)}。何も書かずに止めます")
+        flags = {}
+        fpath = os.path.join(store, SURVEY_FLAGS)
+        if os.path.exists(fpath):
+            fh, frows = C.read_csv(fpath)
+            if "response_id" not in fh or "flag" not in fh:
+                raise AggregateError(f"{SURVEY_FLAGS} の列（response_id・flag）がありません。何も書かずに止めます")
+            for r in frows:
+                if r["response_id"]:
+                    flags.setdefault(r["response_id"], []).append(r["flag"])
+        return [{c: r.get(c, "") for c in SURVEY_NEED} for r in rows], flags, True
 
     def usable(self, name):
         """承認済みで、集計に入れてよい行（それぞれに取得の記録を付ける）"""
@@ -268,24 +312,82 @@ def _spot_freshness(entries):
     return (max(refs) if refs else None), best
 
 
-def missing_list(spot):
-    """judge.missing の文（設計書⑤の2）。段階4a では混雑は外部情報だけ、知名度と魅力は未評価"""
-    out = []
-    crowd = spot["crowd"]
-    if not crowd:
-        out.append("混雑：情報なし")
-    else:
-        out.append("混雑：外部情報だけ（参考。アンケートと合わせた評価は段階4b）")
-        if all(e["freshness"] in ("old", "stale", "unknown") for e in crowd):
-            out.append("混雑：古い情報だけ")
-    out.append("知名度：未評価")
-    out.append("魅力：未評価")
-    return out
+RATING_MISSING = ["知名度：未評価", "魅力：未評価"]   # 知名度と魅力は、段階4bでもまだ評価しない
+
+
+def survey_by_spot(inp):
+    """アンケートの回答をスポットごとに分ける。使えない回答は理由を記録する（spotKey ごと・全体）。
+    戻り値：({spotKey: [read_answer で使えた回答]}, 外した回答の一覧, 理由ごとの数)"""
+    by_spot, excluded, counts, seen = {}, [], {}, set()
+
+    def skip(r, code):
+        excluded.append({"response_id": r["response_id"], "spot_key": r["spot_key"], "reason": EV.REASONS[code]})
+        counts[code] = counts.get(code, 0) + 1
+
+    pis = {}
+    for r in inp.survey_rows:
+        if r["status"] != "valid":
+            skip(r, "status")
+            continue
+        if r["response_id"] and r["response_id"] in seen:
+            skip(r, "duplicate")
+            continue
+        seen.add(r["response_id"])
+        if r["response_id"] in inp.survey_flags:
+            skip(r, "flagged")
+            continue
+        key = r["spot_key"]
+        if inp.packs.check_spot_key(key) is not None:
+            skip(r, "spot_unknown")
+            continue
+        if key not in pis:
+            pis[key] = EV.pi_weights(inp.packs.spot(key))[0]
+        a, why = EV.read_answer(r, inp.today, inp.params, pis[key])
+        if why:
+            skip(r, why)
+            continue
+        by_spot.setdefault(key, []).append(a)
+    return by_spot, excluded, counts
+
+
+def external_items(inp, crowd):
+    """段階4a の混雑の外部情報（承認済み・利用条件を確かめた物）を、評価に渡す形にする。
+    計算に使うのは全体の値の公式の混雑度（level5）だけ。ほかは理由を付けて記録だけ"""
+    items = []
+    for e in crowd:
+        src = inp.sources.get(e["sourceId"], {})
+        ref = C.parse_date(e["refDate"] or "")
+        it = {"sourceId": e["sourceId"], "metric": e["metric"], "value": e["value"], "unit": e["unit"],
+              "kind": EV.METRIC_KIND.get(e["metric"]), "c": None, "reliability": src.get("reliability", ""),
+              "refDate": e["refDate"], "ageYears": round((inp.today - ref).days / 365.25, 3) if ref else None,
+              "match": e.get("match"), "family": src.get("family", ""), "origin": src.get("origin_source_id", "")}
+        # 理由を付けた物は評価に使わない。「情報がある」と数える（countAsInfo）のは人数・待ち時間だけで、
+        # 行事の日・日付が分からない値は、指標によらず情報としても数えない（普段の評価に混ぜないため）
+        if ref is None:
+            it["reason"] = "期間の終わりの日が分からない（新しさを決められない）"
+        elif e.get("isEvent") == "1":
+            it["reason"] = "行事の日の値（普段の評価に使わない）"
+        elif e["metric"] in EV.NOT_USED:
+            # 人数・待ち時間：点数には使わないが、情報があることは数える（2026-12-21 決定）。
+            # 信頼性A・B・5年以内・結び付け方の条件を満たすときだけ（crowd_eval.external_part の role="info"）
+            it["reason"] = EV.NOT_USED[e["metric"]]
+            it["countAsInfo"] = True
+        elif it["kind"] is None:
+            it["reason"] = "計算に使う種類の情報ではない"
+        elif (e.get("dayType") or "all") != "all" or (e.get("timeBand") or "all") != "all":
+            it["reason"] = "曜日・時間帯別の値は、普段の値には今回使わない（全体の値だけを使う）"
+        elif not (isinstance(e["value"], (int, float)) and 1 <= e["value"] <= 5):
+            it["reason"] = "公式の混雑度が1〜5でない"
+        else:
+            it["c"] = (e["value"] - 1) / 4   # アンケートと同じ直し方（1→0、5→1）
+        items.append(it)
+    return items
 
 
 def spot_summary(inp):
     crowd_rows = inp.usable("spot_obs.csv")
     disc_rows = inp.usable("discovery_obs.csv")
+    answers, ans_excluded, ans_counts = survey_by_spot(inp)
     by_spot_c, by_spot_d = {}, {}
     for r in crowd_rows:
         by_spot_c.setdefault(r["spot_key"], []).append(r)
@@ -296,23 +398,50 @@ def spot_summary(inp):
         s = inp.packs.spot(key)
         crowd = pick_latest(inp, by_spot_c.get(key, []),
                             lambda r: (r["source_id"], r["metric"], r["day_type"], r["time_band"], r["is_event"]),
-                            lambda r: {"dayType": r["day_type"], "timeBand": r["time_band"], "isEvent": r["is_event"]})
+                            lambda r: {"dayType": r["day_type"], "timeBand": r["time_band"], "isEvent": r["is_event"],
+                                       "match": r["match"]})
         disc = pick_discovery(inp, by_spot_d.get(key, []))
         entries = crowd + [e for d in DOMAINS for e in disc[d]]
         newest, fresh = _spot_freshness(entries)
+        mine = answers.get(key, [])
+        pi, notes = EV.pi_weights(s)
+        ev = EV.evaluate(mine, external_items(inp, crowd), pi, inp.params, notes)
         item = {"spotKey": key, "name": s.get("name", ""), "type": s.get("type", ""), "famous": bool(s.get("famous")),
+                # status は段階4aのまま（承認済みの外部情報があるか）。アンケートを含めた評価は evaluation
                 "status": "info" if entries else "nodata", "crowd": crowd}
         item.update(disc)
         item.update(newest=newest, freshness=fresh)
-        item["crowdAxis"] = "reference" if crowd else "nodata"
-        item["missing"] = missing_list(item)
+        item["crowdAxis"] = ev["state"]
+        item["missing"] = ev["missing"] + RATING_MISSING
+        item["evaluation"] = ev
+        item["slots"] = EV.slot_ratings(mine, pi, inp.params)
         spots.append(item)
     with_info = sum(1 for s in spots if s["status"] == "info")
-    return {"kind": "spot-summary", "version": VERSION, "asOf": inp.today.isoformat(), "note": SPOT_NOTE,
+    return {"kind": "spot-summary", "version": VERSION, "method": METHOD, "asOf": inp.today.isoformat(),
+            "note": SPOT_NOTE,
             "counts": {"spots": len(spots), "withInfo": with_info, "nodata": len(spots) - with_info,
                        "orphanSpotKeys": len(inp.orphans)},
+            "evaluationCounts": eval_counts(spots),
+            "survey": {"file": inp.survey_file, "rows": len(inp.survey_rows),
+                       "used": sum(len(v) for v in answers.values()),
+                       "excluded": sum(ans_counts.values()), "excludedBy": dict(sorted(ans_counts.items())),
+                       "flaggedResponses": len(inp.survey_flags)},
             "spots": spots,
+            "answersExcluded": ans_excluded,
             "orphans": [{"spotKey": k, "rows": n} for k, n in sorted(inp.orphans.items())]}
+
+
+def eval_counts(spots):
+    """状態ごとのスポットの数（スポットの点数を平均したりはしない）"""
+    c = {st: 0 for st in EV.STATES}
+    c.update(conflict=0, oldSurvey=0, fewAnswers=0, total=len(spots))
+    for s in spots:
+        ev = s["evaluation"]
+        c[ev["state"]] += 1
+        c["conflict"] += "conflict" in ev["flags"]
+        c["oldSurvey"] += "old_survey" in ev["flags"]
+        c["fewAnswers"] += "few_answers" in ev["flags"]
+    return c
 
 
 def _spot_counts(spots):
@@ -374,6 +503,9 @@ def region_summary(inp, spots):
         out.append({"regionId": rid, "name": r["name"], "level": r["level"], "parentId": r["parent_id"],
                     "status": "info" if (data or wc["withInfo"]) else "nodata",
                     "regionData": data, "spots": dc, "spotsWithChildren": wc, "newest": newest,
+                    # 段階4b：その地域のスポットの混雑の評価の「状態の数」だけ（点数の平均は作らない）
+                    "crowdEval": {"direct": eval_counts([by_key[k] for k in direct]),
+                                  "withChildren": eval_counts([by_key[k] for k in sorted(wide)])},
                     "note": REGION_NOTE})
     assigned = set(inp.spot_regions)
     unassigned = [s for s in spots["spots"] if s["spotKey"] not in assigned]
@@ -383,6 +515,7 @@ def region_summary(inp, spots):
                        "multiRegionSpots": sum(1 for v in inp.spot_regions.values() if len(v) > 1)},
             "regions": out,
             "unassigned": _spot_counts(unassigned),
+            "unassignedCrowdEval": eval_counts(unassigned),
             "orphanRegions": [{"regionId": k, "rows": n} for k, n in sorted(inp.orphan_regions.items())]}
 
 
@@ -421,6 +554,35 @@ def write_outputs(store, inp, spots, regions):
         "with_info_with_children": g["spotsWithChildren"]["withInfo"], "newest": g["newest"] or ""}
         for g in regions["regions"]])
     C.write_generated(os.path.join(build, "aggregate_excluded.csv"), EXCLUDED_CSV, inp.excluded)
+    # 段階4b：混雑の評価（開発用）
+    _write_bytes(os.path.join(build, "slot_ratings.json"), _json_bytes({
+        "kind": "slot-ratings", "version": VERSION, "method": METHOD, "asOf": spots["asOf"],
+        "note": "訪問日時別の快適度（100点）。穴場スコアとは別の物。回答のない区分は推定で埋めず「情報不足」",
+        "spots": [{"spotKey": s["spotKey"], "slots": s["slots"]} for s in spots["spots"]]}))
+
+    def num(v):
+        return "" if v is None else v
+    rows = []
+    for s in spots["spots"]:
+        ev = s["evaluation"]
+        sv = ev["survey"] or {}
+        rows.append({
+            "spot_key": s["spotKey"], "name": s["name"], "famous": "yes" if s["famous"] else "", "state": ev["state"],
+            "label": ev["label"], "result": ev["result"], "level": ev["level"], "c": num(ev["c"]),
+            "score": num(ev["score"]), "score_measured": num(ev["scoreS"]), "basis": ev["basis"] or "",
+            "answers": sv.get("responses", 0), "days": sv.get("days", 0), "rho": num(sv.get("rho")),
+            "newest_answer": sv.get("newest", ""),
+            "external_used": " ".join(i["sourceId"] for i in ev["external"]["items"] if i["used"]),
+            "conflict_diff": num(ev["conflict"]["diff"]) if ev["conflict"] else "",
+            "flags": " ".join(ev["flags"]), "missing": "／".join(ev["missing"])})
+    C.write_generated(os.path.join(build, "crowd_eval_spots.csv"), EVAL_CSV, rows)
+    C.write_generated(os.path.join(build, "crowd_eval_slots.csv"), SLOT_CSV, [{
+        "spot_key": s["spotKey"], "name": s["name"], "day": x["day"], "band": x["band"], "season": x["season"],
+        "score": num(x["score"]), "conf": x["conf"], "days": x["days"], "c": num(x.get("c")),
+        "comfort": num(x.get("comfort")), "note": x.get("note", "")}
+        for s in spots["spots"] for x in s["slots"]])
+    C.write_generated(os.path.join(build, "crowd_eval_answers_excluded.csv"), ANSWER_EXCLUDED_CSV,
+                      spots["answersExcluded"])
 
 
 # ---------------------------------------------------------------- 地域パック（模擬パックだけ。段階4a）
@@ -523,12 +685,19 @@ def plan_packs(packs_dir, spots, as_of, start):
             raise AggregateError(f"{name} の judgeMode が「{mode}」です。段階4aでは legacy 以外は書き換えません")
         new = dict(pack)
         new["judgeMode"] = "legacy"
-        new["crowdMeta"] = {"version": VERSION, "asOf": as_of,
-                            "note": "開発用の集計（外部情報だけ）。穴場の判定・画面には使っていません"}
+        new["crowdMeta"] = {"version": VERSION, "method": METHOD, "asOf": as_of,
+                            "note": "開発用の集計（アンケートと外部情報）。穴場の判定・公開版の画面には使っていません"}
         new["spots"] = []
         for s in pack["spots"]:
             ns = dict(s)
-            ns["judge"] = judge_for(by_key[f"{e['id']}/{s['id']}"], s.get("judge"), as_of)
+            sp = by_key[f"{e['id']}/{s['id']}"]
+            ns["judge"] = judge_for(sp, s.get("judge"), as_of)
+            ns["crowd"] = EV.pack_crowd(sp["evaluation"], as_of)
+            comfort = EV.pack_comfort(sp["slots"])
+            if comfort is None:
+                ns.pop("comfort", None)   # 回答のある区分がなければ欄を書かない
+            else:
+                ns["comfort"] = comfort
             new["spots"].append(ns)
         if _strip(new) != _strip(pack):
             raise AggregateError(f"{name}：書いてよい欄のほかが変わりそうなので止めます")
@@ -742,11 +911,11 @@ def run(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, write_p
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="承認済みの外部情報の集計（段階4a。開発用）")
+    ap = argparse.ArgumentParser(description="承認済みの外部情報とアンケートの集計・混雑の評価（段階4a・4b。開発用）")
     ap.add_argument("--store", default=C.STORE_DIR)
     ap.add_argument("--packs-dir", default=C.PACKS_DIR)
     ap.add_argument("--crowd-dir", default=C.CROWD_DIR, help=argparse.SUPPRESS)   # テスト用
-    ap.add_argument("--write-packs", action="store_true", help="地域パックに judge などを書く（段階4aでは模擬パックだけ）")
+    ap.add_argument("--write-packs", action="store_true", help="地域パックに judge・crowd・comfort などを書く（模擬パックだけ）")
     ap.add_argument("--recover-packs", action="store_true", help="--write-packs が途中で止まったときに戻す")
     a = ap.parse_args(argv)
     try:
@@ -768,11 +937,21 @@ def main(argv=None):
     print(f"地域：{rc['regions']}件（情報あり {rc['withInfo']}）。地域に結ばれたスポット {rc['assignedSpots']}・"
           f"未対応付け {rc['unassignedSpots']}")
     print(f"集計に入れなかった承認済みの行：{len(res['excluded'])}件（{os.path.join('build', 'aggregate_excluded.csv')}）")
+    sv, ec = res["spots"]["survey"], res["spots"]["evaluationCounts"]
+    if sv["file"]:
+        by = "・".join(f"{EV.REASONS[k]} {v}件" for k, v in sv["excludedBy"].items())
+        print(f"アンケート：{sv['rows']}件（評価に使った {sv['used']}件・外した {sv['excluded']}件"
+              + (f"：{by}" if by else "") + "）")
+    else:
+        print(f"アンケート：{SURVEY_FILE} がありません（0件として集計）")
+    print(f"混雑の評価：" + "・".join(f"{EV.LABELS[k]} {ec[k]}" for k in EV.STATES)
+          + f"（うち食い違いの確認中 {ec['conflict']}）。点数は開発用で、穴場の判定には使っていません")
     if res["spots"]["orphans"]:
         print(f"今の地域パックにないスポットの行：{len(res['spots']['orphans'])}か所ぶん（osm_import などで消えた可能性）")
-    print(f"開発用の集計：{os.path.join(a.store, 'build')} の spot_summary.json・region_summary.json")
+    print(f"開発用の集計：{os.path.join(a.store, 'build')} の spot_summary.json・region_summary.json・slot_ratings.json")
+    print("  絞って見るには：python tools/crowd/eval_report.py --help")
     if res["packs_backup"]:
-        print(f"地域パックに judge を書きました（写し：{res['packs_backup']}）")
+        print(f"地域パックに judge・crowd・comfort を書きました（写し：{res['packs_backup']}）")
     return 0
 
 
