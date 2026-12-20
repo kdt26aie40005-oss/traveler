@@ -1,0 +1,8 @@
+record,target_id,target_name,lat,lng,region_id,data_domain,metric,value,unit,period_start,period_end,day_type,time_band,is_event,published_at,external_id,author,source_url,license,analyzed_count
+photo,,,35.0001,135.0001,,photo,,,,,,,,,2026-10-01,P1,user-a,https://example.invalid/p/1,CC BY,
+photo,,,35.0002,135.0001,,photo,,,,,,,,,2026-11-01,P2,user-b,https://example.invalid/p/2,CC BY,
+photo,,,35.0001,135.0002,,photo,,,,,,,,,2020-01-01,P3,user-a,https://example.invalid/p/3,CC BY,
+photo,,,35.0001,135.0001,,photo,,,,,,,,,2026-10-02,P1,user-a,https://example.invalid/p/1,CC BY,
+photo,,小さなお寺,,,,photo,,,,,,,,,2026-09-01,P4,user-c,https://example.invalid/p/4,CC BY-SA,
+photo,,,36.0,136.0,,photo,,,,,,,,,2026-09-02,P5,user-d,https://example.invalid/p/5,CC BY,
+photo,,,35.0001,135.0001,,photo,,,,,,,,,2026-09-03,P6,user-e,https://example.invalid/p/6,,
