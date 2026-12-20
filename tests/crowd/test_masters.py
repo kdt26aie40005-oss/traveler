@@ -150,6 +150,8 @@ class TestInitStore(unittest.TestCase):
         self.assertEqual(kept, [])
         for d in C.STORE_DIRS:
             self.assertTrue(os.path.isdir(os.path.join(self.store, d)))
+        self.assertFalse(os.path.exists(os.path.join(self.store, "raw")))   # 原本の保存フォルダは作らない
+        self.assertFalse(os.path.exists(os.path.join(self.store, "tmp")))
         for n in init_store.INIT_FILES:
             header, rows = C.read_csv(os.path.join(self.store, n))
             self.assertEqual((header, rows), (C.STORE_COLUMNS[n], []))

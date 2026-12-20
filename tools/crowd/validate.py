@@ -10,6 +10,8 @@
 # 管理者の観察（admin_observations.csv）は、--obs-dir の保存先、指定がなければ決まった保存先
 # （private-data/crowd。common.STORE_DIR）を読む。ファイルがなければ「なし」と出すだけ（誤りにしない）。
 # 承認の途中の印（.apply.lock）がある保存先は、取り込んだデータを読まずに誤りとして知らせる。
+# --obs-dir の保存先は、元データを保存しない方針（2026-12-20）に合っているかも確かめる
+# （raw/ がない・保存しない列が staging・本体・backup のどこでも空。一時ファイルが残っていれば注意）。
 #
 # 結果：
 #   誤り（形の違う値・重複・鍵の取り違えなど）が1つでもあれば終了コード1。
@@ -396,6 +398,30 @@ def check_admin_observations(store, packs, rep):
     rep.info(f"管理者の観察：{len(rows)}件")
 
 
+def check_store_privacy(store, rep):
+    """元データを保存しない方針（2026-12-20）に合っているか。
+    raw/ がない・保存しない列（common.NEVER_STORE）が staging・本体・写し（backup）のどこでも空・一時ファイルがない"""
+    if os.path.exists(os.path.join(store, C.RAW_DIR)):
+        rep.err(C.RAW_DIR + "/", 0, "原本の保存フォルダ raw/ があります。原本は保存しない方針です。中身を確かめて消してください")
+    tmp = os.path.join(store, C.TMP_DIR)
+    if os.path.exists(tmp):
+        rep.warn(C.TMP_DIR + "/", 0, "一時ファイルが残っています（強制終了の跡）。次に fetch.py を動かすと消えます")
+    places = [("", store), ("staging/", os.path.join(store, "staging"))]
+    bdir = os.path.join(store, "backup")
+    if os.path.isdir(bdir):
+        places += [(f"backup/{d}/", os.path.join(bdir, d)) for d in sorted(os.listdir(bdir))]
+    for label, folder in places:
+        for name, cols in C.NEVER_STORE.items():
+            path = os.path.join(folder, name)
+            if not os.path.exists(path):
+                continue
+            header, rows = C.read_csv(path)
+            for r in rows:
+                filled = [c for c in cols if r.get(c)]
+                if filled:
+                    rep.err(label + name, r["_line"], f"保存しない列に値があります（{'・'.join(filled)}）")
+
+
 def check_obs(obs_dir, packs, sources, region_ids, rep):
     """取り込んだデータ（段階3以降で作られる）。ファイルがなければ何もしない"""
     for name, key_col, no_col in (("spot_obs.csv", "spot_key", "region_id"),
@@ -461,6 +487,7 @@ def validate(crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, obs_dir=None, today=N
         check_admin_observations(store, packs, rep)
     if obs_dir:
         check_obs(obs_dir, packs, sources, region_ids, rep)
+        check_store_privacy(obs_dir, rep)
     rep.packs = packs
     return rep
 

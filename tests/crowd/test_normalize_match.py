@@ -1,4 +1,4 @@
-# 段階3a：形をそろえる（normalize.py）・結び付け（match.py）のテスト
+# 段階3a：形をそろえる（normalize.py。fetch.py と一続き）・結び付け（match.py）のテスト
 import os
 import unittest
 
@@ -18,11 +18,11 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.ws.cleanup()
 
-    def run_source(self, sid, name):
-        row = fetch.fetch(sid, self.ws.fixture(name), store=self.ws.store, crowd_dir=self.ws.crowd)
+    def run_source(self, sid, name, path=None):
+        row = fetch.fetch(sid, path or self.ws.fixture(name), store=self.ws.store, crowd_dir=self.ws.crowd,
+                          packs_dir=self.ws.packs)
         self.assertEqual(row["result"], "ok", row.get("note"))
-        n = normalize.normalize(row["fetch_id"], store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
-        return row["fetch_id"], n
+        return row["fetch_id"], row["counts"]
 
     def staging(self, name):
         return self.ws.rows(os.path.join("staging", name))
@@ -33,7 +33,6 @@ class TestCrowdRows(Base):
         fid, n = self.run_source("mock-museum", "museum.csv")
         rows = self.staging("spot_obs.csv")
         self.assertEqual(n["spot"], 5)
-        by = {r["metric"] + "|" + r["note"][:6]: r for r in rows}
         r1, r2, r3, r4, r5 = rows
         self.assertEqual((r1["spot_key"], r1["match"], r1["status"]), ("test-park/museum", "id", "pending"))
         self.assertEqual((r2["spot_key"], r2["match"]), ("test-park/museum", "alias"))
@@ -43,24 +42,19 @@ class TestCrowdRows(Base):
         self.assertEqual(r5["status"], "hold")          # 単位が違う → 捨てずに保留
         self.assertIn("単位", r5["note"])
         self.assertEqual([r["obs_id"] for r in rows], [f"O-00000{i}" for i in range(1, 6)])
+        self.assertTrue(all(r["fetch_id"] == fid for r in rows))
         sk = self.staging("skipped.csv")
         self.assertEqual(len(sk), 1)
         self.assertIn("secret_metric", sk[0]["reason"])
-        # 結べていない行の一覧
         um = self.ws.rows("unmatched.csv")
         self.assertEqual([(u["obs_id"], u["raw_name"]) for u in um], [("O-000004", "どこにもない館")])
-        # 本体は変わらない（承認前）
-        self.assertEqual(self.ws.rows("spot_obs.csv"), [])
-        self.assertTrue(by)
+        self.assertEqual(self.ws.rows("spot_obs.csv"), [])   # 本体は変わらない（承認前）
 
-    def test_no_text_and_no_position_saved(self):
+    def test_no_private_data_saved(self):
         self.run_source("mock-museum", "museum.csv")
         self.run_source("mock-places", "places.csv")
         self.run_source("mock-photos", "photos.csv")
-        text = self.ws.all_text()
-        self.assertNotIn("本文", text)
-        for pos in ("34.0005", "135.5005", "35.0001", "135.0001", "36.0"):
-            self.assertNotIn(pos, text)
+        self.ws.assert_no_private_data(self)
 
     def test_region(self):
         _, n = self.run_source("mock-city-stats", "city_stats.csv")
@@ -69,37 +63,16 @@ class TestCrowdRows(Base):
         self.assertIn("R99999", self.staging("skipped.csv")[0]["reason"])
         self.assertEqual(self.staging("spot_obs.csv"), [])
 
-    def test_same_fetch_twice_refused(self):
-        fid, _ = self.run_source("mock-museum", "museum.csv")
-        before = helpers.snapshot(self.ws.store)
-        with self.assertRaises(C.StoreError):
-            normalize.normalize(fid, store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
-        self.assertEqual(helpers.snapshot(self.ws.store), before)
-
-    def test_refused_fetch_not_normalized(self):
-        self.ws2 = None
-        row = fetch.fetch("mock-nothing", self.ws.fixture("museum.csv"), store=self.ws.store, crowd_dir=self.ws.crowd)
-        with self.assertRaises(C.StoreError):
-            normalize.normalize(row["fetch_id"], store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
-
-    def test_source_paused_after_fetch(self):
-        row = fetch.fetch("mock-museum", self.ws.fixture("museum.csv"), store=self.ws.store, crowd_dir=self.ws.crowd)
-        # 取得の後で情報源を止めたら、形をそろえる処理もしない
-        header, rows = C.read_csv(os.path.join(self.ws.crowd, "sources.csv"))
-        for r in rows:
-            if r["source_id"] == "mock-museum":
-                r["status"] = "paused"
-        with open(os.path.join(self.ws.crowd, "sources.csv"), "w", encoding="utf-8", newline="") as f:
-            f.write(C.csv_text(header, rows))
-        with self.assertRaises(C.StoreError):
-            normalize.normalize(row["fetch_id"], store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
-
-    def test_locked(self):
-        row = fetch.fetch("mock-museum", self.ws.fixture("museum.csv"), store=self.ws.store, crowd_dir=self.ws.crowd)
-        open(C.lock_path(self.ws.store), "w").close()
-        with self.assertRaises(C.StoreLocked):
-            normalize.normalize(row["fetch_id"], store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
+    def test_refused_fetch_writes_no_rows(self):
+        row = fetch.fetch("mock-nothing", self.ws.fixture("museum.csv"), store=self.ws.store, crowd_dir=self.ws.crowd,
+                          packs_dir=self.ws.packs)
+        self.assertEqual(row["result"], "refused")
         self.assertEqual(self.staging("spot_obs.csv"), [])
+
+    def test_normalize_has_no_separate_step(self):
+        # 原本を保存しないので、取得の id を指定して後から形をそろえる手順はない
+        self.assertFalse(hasattr(normalize, "normalize"))
+        self.assertFalse(hasattr(normalize, "main"))
 
 
 class TestReviewMetrics(Base):
@@ -127,43 +100,54 @@ class TestReviewMetrics(Base):
 
 
 class TestPhotos(Base):
+    def groups(self, fid=None):
+        out = {}
+        for r in self.staging("discovery_obs.csv"):
+            if fid is None or r["fetch_id"] == fid:
+                out.setdefault((r["spot_key"], r["match"], r["status"]), {})[r["metric"]] = r["value"]
+        return out
+
     def test_photo_rules(self):
-        _, n = self.run_source("mock-photos", "photos.csv")
+        self.run_source("mock-photos", "photos.csv")
         rows = self.staging("discovery_obs.csv")
         details = self.staging("discovery_source_details.csv")
-        groups = {}
-        for r in rows:
-            groups.setdefault((r["spot_key"], r["match"], r["status"]), {})[r["metric"]] = r["value"]
-        # 位置がある写真 → 一番近いスポット（大きなお寺）。P1 は重複なので 1 回だけ数える
-        self.assertEqual(groups[("test-town/bigtemple", "geo", "pending")],
+        g = self.groups()
+        # 位置がある写真 → 一番近いスポット（大きなお寺）。ext-photo-001 は同じ取得の中で重複なので 1 回だけ数える
+        self.assertEqual(g[("test-town/bigtemple", "geo", "pending")],
                          {"photo_count": "3", "contributor_count": "2", "photo_recent_count": "2"})
-        # 位置がない写真 → 名前（候補が1つ）
-        self.assertEqual(groups[("test-town/osm-w100", "name", "pending")]["photo_count"], "1")
-        # 位置が遠い写真 → 結べない（保留の候補）
-        self.assertEqual(groups[("", "unmatched", "pending")], {"photo_count": "1"})
-        # ライセンスが空の写真 → 別の行で保留
-        self.assertEqual(groups[("test-town/bigtemple", "geo", "hold")]["photo_count"], "1")
-        self.assertTrue(any("重複" in s["reason"] for s in self.staging("skipped.csv")))
-        # 参照：1枚ごと。投稿者はハッシュ、位置は書かない
-        self.assertEqual(sorted(d["external_id"] for d in details), ["P1", "P2", "P3", "P4", "P5", "P6"])
-        self.assertTrue(all(d["author_id"].startswith("h:") for d in details))
-        self.assertNotIn("user-a", self.ws.all_text())
-        self.assertTrue(all(d["raw_reference"].startswith("raw/mock-photos/") for d in details))
+        self.assertEqual(g[("test-town/osm-w100", "name", "pending")]["photo_count"], "1")   # 位置なし → 名前
+        self.assertEqual(g[("", "unmatched", "pending")], {"photo_count": "1"})              # 位置が遠い
+        self.assertEqual(g[("test-town/bigtemple", "geo", "hold")]["photo_count"], "1")      # ライセンスが空
+        dup = [s for s in self.staging("skipped.csv") if "重複" in s["reason"]]
+        self.assertEqual(len(dup), 1)
+        # 取得単位の数であることを書いておく
+        counts = [r for r in rows if r["metric"] in ("photo_count", "contributor_count")]
+        self.assertTrue(all("取得単位の数" in r["note"] for r in counts))
+        # 写真1枚ごとの参照：ライセンスと公開日だけ。保存しない列は空欄
+        self.assertEqual(len(details), 6)
+        for d in details:
+            for col in C.NEVER_STORE["discovery_source_details.csv"]:
+                self.assertEqual(d[col], "", col)
+        self.assertEqual(sorted(d["license"] for d in details), ["", "CC BY", "CC BY", "CC BY", "CC BY", "CC BY-SA"])
+        self.assertIn("2026-10-01", [d["published_at"] for d in details])
         ids = {r["obs_id"] for r in rows}
         self.assertTrue(all(d["obs_id"] in ids for d in details))
+        self.ws.assert_no_private_data(self)
 
-    def test_photo_dedup_across_fetches(self):
-        self.run_source("mock-photos", "photos.csv")
+    def test_counts_are_per_fetch(self):
+        # 写真の id・投稿者を保存しないので、別の取得の同じ写真は除けない（取得単位の数になる）
+        fid1, _ = self.run_source("mock-photos", "photos.csv")
         other = self.ws.path("photos2.csv")
         with open(self.ws.fixture("photos.csv"), encoding="utf-8") as f:
             text = f.read()
         with open(other, "w", encoding="utf-8") as f:
-            f.write(text + "photo,,,35.0001,135.0001,,photo,,,,,,,,,2026-12-01,P9,user-z,https://example.invalid/p/9,CC BY,\n")
-        row = fetch.fetch("mock-photos", other, store=self.ws.store, crowd_dir=self.ws.crowd)
-        normalize.normalize(row["fetch_id"], store=self.ws.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
-        new = [d for d in self.staging("discovery_source_details.csv") if "F20270301-002" in d["raw_reference"]]
-        self.assertEqual([d["external_id"] for d in new], ["P9"])
-
+            f.write(text + "photo,,,35.0001,135.0001,,photo,,,,,,,,,2026-12-01,ext-photo-009,fake-poster-a,"
+                           "https://photos.example.invalid/fake-poster-a/ext-photo-009,CC BY,\n")
+        fid2, _ = self.run_source("mock-photos", "", path=other)
+        self.assertEqual(self.groups(fid1)[("test-town/bigtemple", "geo", "pending")]["photo_count"], "3")
+        g2 = self.groups(fid2)[("test-town/bigtemple", "geo", "pending")]
+        self.assertEqual((g2["photo_count"], g2["contributor_count"]), ("4", "2"))
+        self.ws.assert_no_private_data(self)
 
 class TestMatch(unittest.TestCase):
     def setUp(self):

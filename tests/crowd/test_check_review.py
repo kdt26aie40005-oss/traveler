@@ -8,7 +8,7 @@ import helpers
 import common as C
 import check
 import fetch
-import normalize
+import sources_status
 import review
 
 
@@ -35,8 +35,9 @@ class Base(unittest.TestCase):
         self.ws.cleanup()
 
     def load(self, sid, name, path=None):
-        row = fetch.fetch(sid, path or self.ws.fixture(name), store=self.store, crowd_dir=self.ws.crowd)
-        normalize.normalize(row["fetch_id"], store=self.store, crowd_dir=self.ws.crowd, packs_dir=self.ws.packs)
+        row = fetch.fetch(sid, path or self.ws.fixture(name), store=self.store, crowd_dir=self.ws.crowd,
+                          packs_dir=self.ws.packs)
+        self.assertEqual(row["result"], "ok", row.get("note"))
         return row["fetch_id"]
 
     def make_sheet(self, decisions):
@@ -225,8 +226,10 @@ class TestApply(Base):
         oid = self.photo_obs()
         self.apply(self.make_sheet({oid: "approve"}))
         d = self.ws.rows("discovery_source_details.csv")
-        self.assertEqual(sorted(x["external_id"] for x in d), ["P1", "P2", "P3"])
+        self.assertEqual(len(d), 3)                       # 写真3枚分（ライセンスと公開日だけ）
         self.assertTrue(all(x["obs_id"] == oid for x in d))
+        self.assertTrue(all(x[c] == "" for x in d for c in C.NEVER_STORE["discovery_source_details.csv"]))
+        self.ws.assert_no_private_data(self)
 
     def test_bad_main_header_stops(self):
         self.load("mock-museum", "museum.csv")
@@ -369,9 +372,8 @@ class TestTransaction(Base):
                            lambda: review.make(self.store, self.ws.crowd),
                            lambda: self.apply(self.sheet),
                            lambda: fetch.fetch("mock-museum", self.ws.fixture("museum.csv"), store=self.store,
-                                               crowd_dir=self.ws.crowd),
-                           lambda: normalize.normalize("F20270301-001", store=self.store, crowd_dir=self.ws.crowd,
-                                                       packs_dir=self.ws.packs)):
+                                               crowd_dir=self.ws.crowd, packs_dir=self.ws.packs),
+                           lambda: sources_status.status_rows(self.store, self.ws.crowd)):
                     with self.assertRaises(C.StoreLocked):
                         fn()
                 msg = review.recover(self.store)

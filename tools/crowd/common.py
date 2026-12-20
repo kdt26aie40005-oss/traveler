@@ -285,7 +285,54 @@ STAGING_EXTRA = {
 UNMATCHED_COLUMNS = ["obs_id", "file", "source_id", "raw_name", "data_domain", "metric", "value", "note"]   # C
 STATUS_COLUMNS = ["source_id", "name", "data_domain", "status", "license_status", "api_status", "terms_checked_at",
                   "can_fetch", "why_not", "last_fetched_at", "last_result", "last_note", "fetch_count"]     # C
-STORE_DIRS = ("raw", "staging", "review_sheets", "build", "backup")
+# 設計書第4版の raw/（原本の保存）は、2026-12-20 の方針で使わない（原本を保存しない）
+STORE_DIRS = ("staging", "review_sheets", "build", "backup")
+RAW_DIR = "raw"     # 作らない。あれば validate.py が誤りとして知らせる
+
+# 保存しない列（2026-12-20 の方針）。列は設計の形のまま残し、いつも空欄にする
+#   原本の場所（raw_path・raw_reference）、写真の id（external_id）、投稿者の id（author_id。ハッシュも含む）、
+#   写真ごとの URL（source_url）
+NEVER_STORE = {
+    "fetch_log.csv": ("raw_path",),
+    "discovery_source_details.csv": ("external_id", "author_id", "source_url", "raw_reference"),
+}
+
+# 一時フォルダ：処理の途中だけファイルが要るときに使い、終わったら必ず消す。
+# 強制終了で残った物は、次に fetch.py を動かしたときの最初に消す（clean_tmp）
+TMP_DIR = "tmp"
+
+
+def clean_tmp(store):
+    """保存先の tmp/ に残っている一時ファイルを消す。消したファイルの数を返す"""
+    p = os.path.join(store, TMP_DIR)
+    if not os.path.exists(p):
+        return 0
+    n = sum(len(files) for _, _, files in os.walk(p))
+    import shutil
+    shutil.rmtree(p)
+    return n
+
+
+class temp_dir:
+    """with temp_dir(store) as d: … の中だけ使える一時フォルダ。成功しても失敗しても最後に消す"""
+
+    def __init__(self, store):
+        import uuid
+        self.root = os.path.join(store, TMP_DIR)
+        self.path = os.path.join(self.root, uuid.uuid4().hex)
+
+    def __enter__(self):
+        os.makedirs(self.path)
+        return self.path
+
+    def __exit__(self, *exc):
+        import shutil
+        shutil.rmtree(self.path, ignore_errors=True)
+        try:
+            os.rmdir(self.root)   # 空なら tmp/ も消す
+        except OSError:
+            pass
+        return False
 
 MATCH_KINDS = {"id", "alias", "geo", "name", "name_geo", "manual", "unmatched", "ignored"}
 

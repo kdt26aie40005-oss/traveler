@@ -5,6 +5,8 @@
 #                  地域単位なら region_id を持つ。crowd_mention_rate などの本文の分析の指標は analyzed_count（分析した件数）も持つ
 #   record=photo ：写真1枚。external_id・author・license・published_at。位置（lat・lng）はある物だけ
 # ここに挙げた列だけを読む。ほかの列（例：口コミの本文 text）は読まず、どこにも渡さない（保存しない）。
+# 読んだ値は記憶の中だけで使う。投稿者（author）・写真の id（external_id）・位置（lat・lng）・写真ごとの URL（source_url）は、
+# 結び付けと数えることにだけ使い、どのファイルにも書かない（2026-12-20 の方針）。受け取ったファイルは写さず、変えず、消さない。
 import csv
 
 PARSER = "mock@1"

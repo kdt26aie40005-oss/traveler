@@ -175,10 +175,12 @@ def _plan(sheet, store, crowd_dir, packs_dir, by):
         else:
             new[name].append(row)   # staging の行を本体の後ろに足す（staging からは消さない）
             if name == "discovery_obs.csv":
-                have = {(d["obs_id"], d["external_id"]) for d in new["discovery_source_details.csv"]}
-                for d in staging["discovery_source_details.csv"]:
-                    if d["obs_id"] == oid and (d["obs_id"], d["external_id"]) not in have:
-                        new["discovery_source_details.csv"].append({k: v for k, v in d.items() if not k.startswith("_")})
+                # 写真の参照（写真1枚ごとにライセンスと公開日）。写真の id は保存しないので、obs_id ごとにまとめて写す
+                if not any(d["obs_id"] == oid for d in new["discovery_source_details.csv"]):
+                    for d in staging["discovery_source_details.csv"]:
+                        if d["obs_id"] == oid:
+                            new["discovery_source_details.csv"].append(
+                                {k: v for k, v in d.items() if not k.startswith("_")})
         added_reviews.append({"review_id": f"V-{rid:06d}", "target_type": target_type, "target_id": oid,
                               "action": action, "before": before, "after": after, "reason": s["reason"],
                               "by": by, "at": now})
@@ -356,6 +358,13 @@ def recover(store=C.STORE_DIR):
 def apply(sheet, store=C.STORE_DIR, crowd_dir=C.CROWD_DIR, packs_dir=C.PACKS_DIR, by=""):
     C.assert_store_ready(store)
     main, new, changes, reviews, new_reviews, added = _plan(sheet, store, crowd_dir, packs_dir, by)
+    # 保存しない列（2026-12-20 の方針）に値がある行は、本体にも写し（backup）にも入れない
+    for name, cols in C.NEVER_STORE.items():
+        for r in new.get(name, []):
+            filled = [c for c in cols if r.get(c)]
+            if filled:
+                raise ReviewError(f"{name} に保存しない列（{'・'.join(filled)}）の値がある行があります。"
+                                  "何も変えていません（validate.py --obs-dir で確かめてください）")
     for name in C.BODY_FILES:
         w = check_preserved(name, main[name], new[name], changes[name])
         if w:

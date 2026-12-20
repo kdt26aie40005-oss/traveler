@@ -7,7 +7,9 @@
 # 印：
 #   duplicate:<id>    同じ「情報源・対象・指標・期間」で、値も同じ行がある（重複）
 #   revision:<id>     同じ「情報源・対象・指標・期間」で、値が違う行がある（改訂。確認の表に新旧を並べる）
-#   dup_external:<id> 同じ外部の id（写真など）が、別の行でも数えられている
+#   no_fetch_log      取得の記録（fetch_log.csv）にない取得の行（staging に書いた後、記録の前に止まった）
+#   per_fetch         写真の枚数・投稿者の人数など、その取得の中だけで数えた値（別の取得と足し合わせない）
+# 写真の id は保存しないので（2026-12-20 の方針）、取得をまたいだ写真の重複は確かめられない。
 #   old_reject        期間の終わりが stale_reject_years より前（却下の候補）
 #   old               期間の終わりが stale_flag_years より前（重みを下げる候補）
 #   big_change        前の期間から change_flag_ratio を超えて変わった
@@ -55,15 +57,8 @@ def run(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR):
         for r in C.read_store_csv(C.staging_file(store, name), cols) + C.read_store_csv(C.store_file(store, name), cols):
             rows[r["obs_id"]] = r   # 本体の行（後に読む）で上書き：今の状態を使う
         everything[name] = list(rows.values())
-    details = {}
-    for n in ("staging", "main"):
-        f = C.staging_file(store, "discovery_source_details.csv") if n == "staging" else \
-            C.store_file(store, "discovery_source_details.csv")
-        for d in C.read_store_csv(f, C.STORE_COLUMNS["discovery_source_details.csv"]):
-            details.setdefault((d["obs_id"], d["external_id"]), d)
-    by_ext = {}
-    for (oid, ext) in details:
-        by_ext.setdefault(ext, set()).add(oid)
+    logged = {r["fetch_id"] for r in C.read_store_csv(C.store_file(store, "fetch_log.csv"),
+                                                      C.STORE_COLUMNS["fetch_log.csv"])}
 
     def num(s):
         try:
@@ -117,12 +112,10 @@ def run(store=C.STORE_DIR, crowd_dir=C.CROWD_DIR):
                 flag("reference_only", "混雑の判定・外部穴場スコアには使いません")
             if r["status"] == "hold":
                 flag("hold", r.get("note", ""))
-            if name == "discovery_obs.csv":
-                for (doid, ext) in details:
-                    if doid == oid:
-                        others = sorted(x for x in by_ext[ext] if x != oid and order(x) < order(oid))
-                        if others:
-                            flag(f"dup_external:{others[0]}", f"外部の id {ext}")
+            if r["fetch_id"] not in logged:
+                flag("no_fetch_log", f"取得 {r['fetch_id']} の記録がありません（途中で止まった取得の可能性）")
+            if name == "discovery_obs.csv" and r["metric"] in ("photo_count", "contributor_count", "photo_recent_count"):
+                flag("per_fetch", "その取得の中だけで数えた値です（別の取得と足し合わせない）")
     C.write_generated(C.staging_file(store, "check_flags.csv"), C.STAGING_EXTRA["check_flags.csv"], flags)
     M.write_unmatched(store)
     return flags

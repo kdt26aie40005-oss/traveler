@@ -57,6 +57,22 @@ class Workspace:
 IMPORT = os.path.join(FIXTURES, "import")
 TEST_NOW = "2027-03-01T10:00:00+09:00"
 
+# 模擬データ（fixtures/import）に入れてある架空の値のうち、保存してはいけない物（2026-12-20 の方針）
+FORBIDDEN = (
+    # 投稿者名・写真の id・写真ごとの URL（URL には投稿者の名前も入っている）
+    "fake-poster-a", "fake-poster-b", "fake-poster-c", "fake-poster-d", "fake-poster-e",
+    "ext-photo-", "photos.example.invalid",
+    # 写真・統計の位置
+    "35.0001", "35.0002", "135.0001", "135.0002", "36.0001", "136.0001", "34.0005", "135.5005",
+    "34.4567", "135.2345",   # どのスポットにも結べない行の位置（places.csv の「名前のない広場」）
+    # 口コミの本文
+    "模擬の本文", "模擬の口コミ本文", "ここは保存されてはいけない", "混んでいた", "よかった",
+)
+FORBIDDEN_PATTERNS = (
+    r"h:[0-9a-f]{16}",      # 投稿者の id のハッシュ（前の作りで使っていた形）
+    r"raw[/\\]",            # 原本の場所
+)
+
 
 class ImportWorkspace(Workspace):
     """Workspace に、模擬データ用の保存先（名前が -mock で終わる）を足したもの。
@@ -97,16 +113,25 @@ class ImportWorkspace(Workspace):
             return f.read()
 
     def all_text(self):
-        """保存先の中のすべての CSV の中身（本文や位置が書かれていないかを確かめる）"""
+        """保存先の中のすべてのファイル（CSV・JSON・印・一時ファイルなど。どのフォルダも除かない）の中身。
+        本文・投稿者・位置などが書かれていないかを確かめるのに使う"""
         out = []
         for base, _, files in os.walk(self.store):
-            if os.path.basename(base) == "raw" or os.sep + "raw" + os.sep in base + os.sep:
-                continue
             for n in files:
-                if n.endswith(".csv"):
-                    with open(os.path.join(base, n), encoding="utf-8-sig") as f:
-                        out.append(f.read())
+                with open(os.path.join(base, n), "rb") as f:
+                    out.append(f"=== {os.path.relpath(os.path.join(base, n), self.store)}\n"
+                               + f.read().decode("utf-8", errors="replace"))
         return "\n".join(out)
+
+    def assert_no_private_data(self, test):
+        """保存しない情報（模擬データの中の架空の値）が、保存先のどのファイルにも残っていないこと"""
+        import re
+        text = self.all_text()
+        for word in FORBIDDEN:
+            test.assertNotIn(word, text, f"保存しない情報「{word}」が保存先に残っています")
+        for pattern in FORBIDDEN_PATTERNS:
+            test.assertIsNone(re.search(pattern, text), f"保存しない情報（{pattern}）が保存先に残っています")
+        test.assertFalse(os.path.exists(os.path.join(self.store, "raw")), "raw/ があります")
 
     def cleanup(self):
         os.environ.pop("CROWD_TEST_NOW", None)

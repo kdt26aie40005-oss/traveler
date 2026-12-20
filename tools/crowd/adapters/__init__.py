@@ -12,7 +12,8 @@ from . import mock  # noqa: E402
 
 
 class AdapterError(Exception):
-    """元のファイルが読めない（壊れている・形が違う）"""
+    """元のファイルが読めない（壊れている・形が違う）。
+    この文は fetch_log.csv の note に残るので、元のファイルの中身（値）は入れない"""
 
 
 ADAPTERS = {mock.PARSER: mock}
