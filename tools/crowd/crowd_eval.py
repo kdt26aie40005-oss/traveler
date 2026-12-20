@@ -225,18 +225,36 @@ def freshness_factor(age_years, p):
     return None
 
 
+ROLES = ("used", "info", "excluded")   # 評価に使う／あることだけ数える（参考情報）／評価の根拠にも数えない
+
+
+def _trustworthy(e):
+    """信頼性A・B・5年以内・設計書に重みのある結び付け方か（「情報がある」と数えてよい最低限の条件）"""
+    return e["R"] is not None and e["R"] > 0 and e["F"] is not None and e["M"] is not None
+
+
 def external_part(items, p):
     """外部情報の部分。items の各要素：
       sourceId・metric・kind（V の種類。使えなければ None）・c（0〜1。換算できなければ None）・
-      reliability（A/B/C）・ageYears・match・family・origin（転載なら元の情報源の id）"""
+      reliability（A/B/C）・ageYears・match・family・origin（転載なら元の情報源の id）・
+      reason（呼ぶ側で使わないと決めた理由）・countAsInfo（reason があっても「情報がある」とは数えてよいか）
+    各要素に role を付ける：
+      used     … 評価に使う（重み n＞0）
+      info     … 点数には使わないが、信頼度1（参考情報あり）の根拠として「情報がある」ことだけ数える。
+                 人数・待ち時間（countAsInfo）と、転載・同じ family で重みを譲った物。どれも _trustworthy を満たす物だけ
+      excluded … 評価の根拠にも数えない（値が不正・結び付けが不適切・信頼性C・5年超・行事の日・曜日・時間帯別の値など）"""
     out, usable = [], []
     for it in items:
         e = dict(it)
         F = freshness_factor(it.get("ageYears"), p)
         R = R_VALUE.get(it.get("reliability"))
-        e.update(R=R, F=F, M=M_VALUE.get(it.get("match")), V=V_VALUE.get(it.get("kind")), n=0.0, used=False)
+        e.update(R=R, F=F, M=M_VALUE.get(it.get("match")), V=V_VALUE.get(it.get("kind")), n=0.0, used=False,
+                 role="excluded")
+        e.pop("countAsInfo", None)
         if it.get("reason"):
             e["reason"] = it["reason"]
+            if it.get("countAsInfo") and _trustworthy(e):
+                e["role"] = "info"
         elif e["V"] is None:
             e["reason"] = "計算に使う種類の情報ではない"
         elif it.get("c") is None:
@@ -256,7 +274,7 @@ def external_part(items, p):
     ids = {e["sourceId"] for e in usable}
     for e in usable:   # 転載：元の情報源の値があれば、元の方だけを使う
         if e.get("origin") and e["origin"] in ids:
-            e.update(n=0.0, reason=f"転載（元の情報源 {e['origin']} の値を使う）")
+            e.update(n=0.0, reason=f"転載（元の情報源 {e['origin']} の値を使う）", role="info")
     fams = {}
     for e in usable:   # 同じ数え方の仲間（family）は、一番重い物だけ
         if e["n"] > 0 and e.get("family"):
@@ -265,14 +283,15 @@ def external_part(items, p):
         best = max(es, key=lambda x: (x["n"], x["sourceId"]))
         for e in es:
             if e is not best:
-                e.update(n=0.0, reason=f"同じ数え方の仲間（family {fam}）で一番重い物だけを使う")
+                e.update(n=0.0, reason=f"同じ数え方の仲間（family {fam}）で一番重い物だけを使う", role="info")
     used = [e for e in usable if e["n"] > 0]
     for e in used:
-        e["used"] = True
+        e.update(used=True, role="used")
     total = sum(e["n"] for e in used)
     n_e = min(p["eval_ext_cap_total"], total)
     c_e = sum(e["n"] * e["c"] for e in used) / total if total else None
-    ab = [e for e in out if e["R"] in (R_VALUE["A"], R_VALUE["B"]) and freshness_factor(e.get("ageYears"), p) is not None]
+    # 信頼度1の根拠：評価に使う物と、あることだけ数える物（excluded は信頼度を上げない）
+    ab = [e for e in out if e["role"] in ("used", "info")]
     full = p["eval_ext_full_years"]
     level = 0
     if ab:
@@ -371,7 +390,7 @@ def _survey_out(S):
 
 def _external_out(E):
     keys = ("sourceId", "metric", "value", "unit", "kind", "c", "reliability", "refDate", "ageYears", "match",
-            "family", "origin", "R", "F", "M", "V", "n", "used", "reason")
+            "family", "origin", "R", "F", "M", "V", "n", "used", "role", "reason")
     items = []
     for e in E["items"]:
         o = {k: e.get(k) for k in keys if k in e}

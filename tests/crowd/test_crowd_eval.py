@@ -382,8 +382,45 @@ class TestExternal(unittest.TestCase):
         self.assertIn("転載", [i for i in part["items"] if i["sourceId"] == "copy"][0]["reason"])
 
     def test_not_convertible_counts_as_info_only(self):
-        e = ev(items=[ext("yearly", c=None, reason="人数は換算していない")])
+        e = ev(items=[ext(None, c=None, reason="人数は換算していない", countAsInfo=True)])
         self.assertEqual((e["level"], e["state"], e["c"]), (1, "reference", None))   # 年間入場者数だけ：点数なし
+        self.assertEqual(e["external"]["items"][0]["role"], "info")
+        self.assertNotIn("countAsInfo", e["external"]["items"][0])
+
+    def test_info_needs_reliable_fresh_and_matched(self):
+        # 「情報がある」と数えるのも、信頼性A・B・5年以内・設計書に重みのある結び付け方の物だけ
+        for name, kw in (("信頼性C", {"rel": "C"}), ("信頼性なし", {"rel": ""}), ("5年超", {"age": 5.5}),
+                         ("日付なし", {"age": None}), ("結び付け manual", {"match": "manual"}),
+                         ("結び付け geo", {"match": "geo"}), ("結び付けなし", {"match": None})):
+            with self.subTest(name=name):
+                e = ev(items=[ext(None, c=None, reason="人数は換算していない", countAsInfo=True, **kw)])
+                self.assertEqual((e["level"], e["state"], e["c"]), (0, "nodata", None))
+                self.assertEqual(e["external"]["items"][0]["role"], "excluded")
+
+    def test_excluded_items_never_raise_confidence(self):
+        # 理由があって countAsInfo がない物（公式の混雑度が1〜5の外・行事の日・曜日・時間帯別など）は数えない
+        bad = [ext("official_level", c=None, reason="公式の混雑度が1〜5でない", sid="a"),
+               ext("official_level", c=None, reason="行事の日の値（普段の評価に使わない）", sid="b"),
+               ext("official_level", c=None, reason="曜日・時間帯別の値は、普段の値には今回使わない", sid="c"),
+               ext("official_level", c=None, sid="d"),            # 理由なしでも、値がなければ使わない
+               ext(None, c=0.5, sid="e")]                       # 種類が決まっていない
+        e = ev(items=bad)
+        self.assertEqual((e["level"], e["state"], e["c"], e["external"]["level"]), (0, "nodata", None, 0))
+        self.assertEqual({i["role"] for i in e["external"]["items"]}, {"excluded"})
+        self.assertFalse("old_external" in e["flags"])
+        # アンケートがあっても、アンケートだけの評価と同じ（評価値・信頼度・状態が変わらない）
+        for answers in (CASE1, CASE2, SCEN_B):
+            with self.subTest(n=len(answers)):
+                a, b = ev(answers), ev(answers, bad)
+                for k in ("state", "level", "c", "score", "scoreS", "basis", "conflict", "missing"):
+                    self.assertEqual(a[k], b[k], k)
+
+    def test_roles(self):
+        part = E.external_part([ext("daily", sid="city", family="f1"), ext("yearly", sid="museum", family="f1"),
+                                ext("hourly", sid="copy", origin="orig"), ext("daily", sid="orig"),
+                                ext("yearly", rel="C", sid="c")], P)
+        roles = {i["sourceId"]: i["role"] for i in part["items"]}
+        self.assertEqual(roles, {"city": "used", "museum": "info", "copy": "info", "orig": "used", "c": "excluded"})
 
 
 class TestSlots(unittest.TestCase):

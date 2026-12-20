@@ -172,13 +172,54 @@ class TestUserCases(EvalBase):
         self.assertIn("重み V がない", by_metric["wait_min"]["reason"])
         self.assertIn("曜日・時間帯別", by_metric["level5"]["reason"])
         self.assertFalse(any(i["used"] for i in items))
+        self.assertEqual({m: i["role"] for m, i in by_metric.items()},
+                         {"visitors_year": "info", "wait_min": "info", "level5": "excluded"})
         self.assertEqual(self.ev(res, MUSEUM)["state"], "reference")   # 計算には使わないが、情報があることは分かる
         self.assertIsNone(self.ev(res, MUSEUM)["c"])
-        self.assertIn("行事の日", self.ev(res, POND)["external"]["items"][0]["reason"])
-        self.assertIn("1〜5でない", self.ev(res, RIVER)["external"]["items"][0]["reason"])
-        old = self.ev(res, SMALL)
-        self.assertEqual(old["external"]["items"][0]["reason"], "5年より古い（使わない）")
-        self.assertEqual(old["state"], "nodata")
+        # 行事の日・値が1〜5の外・5年超・曜日や時間帯別の公式の混雑度だけのスポットは、信頼度を上げない
+        for key, word in ((POND, "行事の日"), (RIVER, "1〜5でない"), (SMALL, "5年より古い"), (TEMPLE, "曜日・時間帯別")):
+            with self.subTest(key=key):
+                ev = self.ev(res, key)
+                self.assertIn(word, ev["external"]["items"][0]["reason"])
+                self.assertEqual((ev["state"], ev["level"], ev["c"]), ("nodata", 0, None))
+                self.assertEqual({i["role"] for i in ev["external"]["items"]}, {"excluded"})
+
+    def test_bad_official_level_does_not_raise_confidence(self):
+        # 公式の混雑度が1〜5の外：アンケートの有無にかかわらず、ないときと同じ評価になる
+        few = [self.answer(MUSEUM, f"{WD[0]}T10:30:00", 1), self.answer(MUSEUM, f"{OFF[0]}T10:30:00", 1)]
+        for answers in ([], few, self.enough(MUSEUM)):
+            with self.subTest(answers=len(answers)):
+                self.put_survey(answers)
+                self.put("fetch_log.csv", [])
+                self.put("spot_obs.csv", [])
+                base = self.ev(self.run_agg(), MUSEUM)
+                self.put("fetch_log.csv", [log_row("F-1", "mock-museum")])
+                self.put("spot_obs.csv", [spot_row(f"O-{i}", "F-1", MUSEUM, metric="level5", value=v, unit="段階")
+                                          for i, v in enumerate(("0", "6", "9", "-1"))])
+                ev = self.ev(self.run_agg(), MUSEUM)
+                for k in ("state", "level", "label", "c", "score", "scoreS", "basis", "conflict", "missing"):
+                    self.assertEqual(ev[k], base[k], k)
+                self.assertTrue(all(i["role"] == "excluded" and "1〜5でない" in i["reason"]
+                                    for i in ev["external"]["items"]))
+
+    def test_people_counts_on_event_days_or_badly_matched_are_not_info(self):
+        self.put("fetch_log.csv", [log_row("F-1", "mock-museum")])
+        self.put("spot_obs.csv", [
+            dict(spot_row("O-1", "F-1", MUSEUM, metric="visitors_year", value="1000"), is_event="1"),   # 行事の日
+            spot_row("O-2", "F-1", POND, metric="visitors_year", value="1000", match="manual"),        # 重みのない結び付け方
+            spot_row("O-3", "F-1", RIVER, metric="visitors_month", value="100", pe="2020-12-31"),      # 5年超
+            spot_row("O-4", "F-1", SMALL, metric="visitors_month", value="100", pe=""),                # 日付なし
+            spot_row("O-5", "F-1", TEMPLE, metric="wait_min", value="20", unit="分")])                 # 待ち時間（数える）
+        res = self.run_agg()
+        for key in (MUSEUM, POND, RIVER, SMALL):
+            with self.subTest(key=key):
+                ev = self.ev(res, key)
+                self.assertEqual((ev["state"], ev["level"]), ("nodata", 0))
+                self.assertEqual(ev["external"]["items"][0]["role"], "excluded")
+        self.assertIn("行事の日", self.ev(res, MUSEUM)["external"]["items"][0]["reason"])
+        ev = self.ev(res, TEMPLE)
+        self.assertEqual((ev["state"], ev["level"], ev["c"]), ("reference", 1, None))
+        self.assertEqual(ev["external"]["items"][0]["role"], "info")
 
     def test_reliability_c_external_is_recorded_only(self):
         self.set_source("mock-museum", reliability="C")

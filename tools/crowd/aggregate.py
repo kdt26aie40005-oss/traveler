@@ -361,14 +361,19 @@ def external_items(inp, crowd):
               "kind": EV.METRIC_KIND.get(e["metric"]), "c": None, "reliability": src.get("reliability", ""),
               "refDate": e["refDate"], "ageYears": round((inp.today - ref).days / 365.25, 3) if ref else None,
               "match": e.get("match"), "family": src.get("family", ""), "origin": src.get("origin_source_id", "")}
-        if e["metric"] in EV.NOT_USED:
-            it["reason"] = EV.NOT_USED[e["metric"]]
-        elif it["kind"] is None:
-            it["reason"] = "計算に使う種類の情報ではない"
-        elif ref is None:
+        # 理由を付けた物は評価に使わない。「情報がある」と数える（countAsInfo）のは人数・待ち時間だけで、
+        # 行事の日・日付が分からない値は、指標によらず情報としても数えない（普段の評価に混ぜないため）
+        if ref is None:
             it["reason"] = "期間の終わりの日が分からない（新しさを決められない）"
         elif e.get("isEvent") == "1":
             it["reason"] = "行事の日の値（普段の評価に使わない）"
+        elif e["metric"] in EV.NOT_USED:
+            # 人数・待ち時間：点数には使わないが、情報があることは数える（2026-12-21 決定）。
+            # 信頼性A・B・5年以内・結び付け方の条件を満たすときだけ（crowd_eval.external_part の role="info"）
+            it["reason"] = EV.NOT_USED[e["metric"]]
+            it["countAsInfo"] = True
+        elif it["kind"] is None:
+            it["reason"] = "計算に使う種類の情報ではない"
         elif (e.get("dayType") or "all") != "all" or (e.get("timeBand") or "all") != "all":
             it["reason"] = "曜日・時間帯別の値は、普段の値には今回使わない（全体の値だけを使う）"
         elif not (isinstance(e["value"], (int, float)) and 1 <= e["value"] <= 5):
